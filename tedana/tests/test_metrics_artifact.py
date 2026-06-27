@@ -31,3 +31,18 @@ def test_slice_banding_flags_banded_and_spares_smooth():
     # Scale-invariance.
     out2 = artifact.compute_slice_banding(weight_maps=weight_maps * 7.0, mask_img=mask_img)
     assert np.allclose(out, out2)
+
+
+def test_spike_flags_transient_and_spares_smooth():
+    rng = np.random.default_rng(1)
+    n_t = 200
+    smooth = np.sin(np.linspace(0, 6 * np.pi, n_t))  # oscillatory signal
+    drifty = smooth + np.linspace(-3, 3, n_t)  # signal + linear drift
+    spiky = rng.standard_normal(n_t) * 0.1
+    spiky[100] += 12.0  # single transient
+    mixing = np.stack([smooth, drifty, spiky], axis=1)
+    out = artifact.compute_spike(mixing=mixing)
+    assert out.shape == (3,)
+    assert out[2] > out[0]  # spike >> smooth
+    assert out[2] > out[1]  # spike >> drifty
+    assert out[1] < 3.0  # linear drift removed -> not flagged
