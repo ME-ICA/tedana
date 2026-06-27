@@ -1,10 +1,14 @@
 """Tests for tedana.metrics.dependence."""
 
+import os.path as op
+
 import numpy as np
 import pytest
 from scipy import stats
 
+from tedana import io, utils
 from tedana.metrics import dependence
+from tedana.metrics._utils import dependency_resolver
 
 
 def test_calculate_varex_correctness():
@@ -590,3 +594,13 @@ def test_p_s0_gt_t2_null_is_zero_centered():
     assert p_s0_gt_t2[1] < 0.05
     # Component 3 = balanced mixed (obs_d ~ 0): symmetric null -> near 0.5.
     assert 0.15 < p_s0_gt_t2[3] < 0.85
+
+
+def test_slice_banding_and_spike_are_registered():
+    """slice_banding and spike must appear in metrics.json with correct dependencies."""
+    cfg = io.load_json(op.join(utils.get_resource_path(), "config", "metrics.json"))
+    assert "slice_banding" in cfg["dependencies"]
+    assert "spike" in cfg["dependencies"]
+    required = dependency_resolver(cfg["dependencies"], ["slice_banding", "spike"], cfg["inputs"])
+    assert "map weight" in required  # slice_banding dependency
+    assert "mixing" in required  # spike dependency

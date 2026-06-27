@@ -49,6 +49,13 @@
             "map echo betas",
             "map weight"
         ],
+        "slice_banding": [
+            "map weight",
+            "mask"
+        ],
+        "spike": [
+            "mixing"
+        ],
         "countnoise": [
             "map weight",
             "map weight clusterized"

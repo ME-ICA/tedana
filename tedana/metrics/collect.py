@@ -10,7 +10,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from tedana import io, utils
-from tedana.metrics import dependence, external
+from tedana.metrics import artifact, dependence, external
 from tedana.metrics._utils import (
     add_external_dependencies,
     dependency_resolver,
@@ -246,6 +246,17 @@ def generate_metrics(
         component_table["p_t2"] = p_t2
         component_table["p_s0"] = p_s0
         component_table["p_s0_gt_t2"] = p_s0_gt_t2
+
+    if "slice_banding" in required_metrics:
+        LGR.info("Calculating slice-banding artifact metric")
+        component_table["slice_banding"] = artifact.compute_slice_banding(
+            weight_maps=metric_maps["map weight"],
+            mask_img=mask_img,
+        )
+
+    if "spike" in required_metrics:
+        LGR.info("Calculating transient-spike artifact metric")
+        component_table["spike"] = artifact.compute_spike(mixing=mixing)
 
     if "map percent signal change" in required_metrics:
         LGR.info("Calculating percent signal change maps")
