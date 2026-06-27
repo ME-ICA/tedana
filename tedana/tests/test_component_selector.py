@@ -461,3 +461,14 @@ def test_selector_properties_smoke():
     assert selector.n_accepted_comps_ == 17
 
     assert selector.rejected_comps_.sum() == 4
+
+
+def test_permutation_tree_has_artifact_gates(tmp_path):
+    """Tests that the permutation tree includes slice-banding and spike reject gates."""
+    from tedana.selection.component_selector import load_config
+
+    tree = load_config("permutation", out_dir=str(tmp_path))
+    for m in ("slice_banding", "spike"):
+        assert m in tree["necessary_metrics"]
+    for tag in ("Slice-banding artifact", "Transient spike"):
+        assert tag in tree["classification_tags"]

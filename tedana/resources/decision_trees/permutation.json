@@ -1,7 +1,7 @@
 {
     "tree_id": "permutation_decision_tree",
     "info": "Decision tree using permutation test p-values for component classification",
-    "report": "The permutation decision tree uses spatially-specific TE-dependence testing via permutation \\citep{tedana_decision_trees}. Unlike traditional kappa/rho metrics which measure global TE-dependence, the permutation tests evaluate whether each component's echo-wise structure specifically matches local T2* or S0 sensitivity patterns under a linearized signal model. The tree is noise-rejection oriented: a component is rejected only if it is significantly more S0- than T2*-weighted (a paired permutation contrast, p_s0_gt_t2 < 0.05) or if the monoexponential model fits its echo profile poorly (r2_full < 0.2). All other components -- including mixed components that show both T2* and S0 spatial specificity -- are retained, since mixtures of BOLD and non-BOLD signal are generally worth keeping. Note that T2*-alignment is a necessary but not sufficient condition for neuronal BOLD signal.",
+    "report": "The permutation decision tree uses spatially-specific TE-dependence testing via permutation \\citep{tedana_decision_trees}. Unlike traditional kappa/rho metrics which measure global TE-dependence, the permutation tests evaluate whether each component's echo-wise structure specifically matches local T2* or S0 sensitivity patterns under a linearized signal model. The tree is noise-rejection oriented: a component is rejected if it is significantly more S0- than T2*-weighted with a sufficient effect-size floor (a paired permutation contrast, p_s0_gt_t2 < 0.05 AND rho_star_perm > 0.6), if the monoexponential model fits its echo profile poorly (r2_full < 0.2), if its weight map shows multiband/slice-leakage banding (slice_banding > 0.11), or if it is dominated by an isolated temporal transient (spike > 25). All other components -- including mixed components that show both T2* and S0 spatial specificity -- are retained, since mixtures of BOLD and non-BOLD signal are generally worth keeping. Note that T2*-alignment is a necessary but not sufficient condition for neuronal BOLD signal.",
     "necessary_metrics": [
         "kappa",
         "rho",
@@ -11,19 +11,23 @@
         "p_s0",
         "p_s0_gt_t2",
         "r2_full",
-        "variance explained"
+        "variance explained",
+        "slice_banding",
+        "spike"
     ],
     "intermediate_classifications": [],
     "classification_tags": [
         "S0-dominant",
         "Poor model fit",
+        "Slice-banding artifact",
+        "Transient spike",
         "Non-specific TE pattern",
         "T2*-aligned (strong)",
         "T2*-aligned (moderate)",
         "Mixed T2*/S0",
         "Likely BOLD"
     ],
-    "_comment": "This tree rejects noise rather than confirming BOLD. The only rejection criteria are (1) a paired S0-vs-T2* permutation contrast that is significant in the S0 direction (p_s0_gt_t2 < 0.05), meaning the component's echo-wise structure is significantly better explained by local S0 than by local T2* sensitivity, and (2) poor monoexponential model fit (r2_full < 0.2). Everything else is accepted. Components that are significantly aligned with BOTH bases (Mixed T2*/S0) are accepted, on the principle that mixtures of BOLD and non-BOLD signal should be retained. Acceptance nodes assign descriptive tags (strong/moderate T2*-aligned, mixed, non-specific) but do not change the accept decision.",
+    "_comment": "This tree rejects noise rather than confirming BOLD. The rejection criteria are (1) a paired S0-vs-T2* permutation contrast that is significant in the S0 direction AND has sufficient effect size (p_s0_gt_t2 < 0.05 AND rho_star_perm > 0.6), meaning the component's echo-wise structure is significantly better explained by local S0 than by local T2* sensitivity with a meaningful effect-size floor, (2) poor monoexponential model fit (r2_full < 0.2), (3) multiband/slice-leakage banding in the weight map (slice_banding > 0.11), and (4) domination by an isolated temporal transient (spike > 25). Everything else is accepted. Components that are significantly aligned with BOTH bases (Mixed T2*/S0) are accepted, on the principle that mixtures of BOLD and non-BOLD signal should be retained. Acceptance nodes assign descriptive tags (strong/moderate T2*-aligned, mixed, non-specific) but do not change the accept decision.",
     "nodes": [
         {
             "functionname": "manual_classify",
@@ -45,9 +49,12 @@
                 "right": 0.05
             },
             "kwargs": {
+                "left2": "rho_star_perm",
+                "op2": ">",
+                "right2": 0.6,
                 "tag_if_true": "S0-dominant"
             },
-            "_comment": "Reject components that are significantly more S0- than T2*-weighted. p_s0_gt_t2 is a one-sided permutation p-value for the paired contrast SS_S0 - SS_T2*; a low value means local S0 sensitivity explains the component's echo-wise structure significantly better than local T2* sensitivity, consistent with S0-driven noise (e.g., respiration or cardiac pulsation). This inferential test replaces the descriptive rho_star_perm > 0.5 split and does not over-reject balanced or mixed components."
+            "_comment": "Reject components that are significantly more S0- than T2*-weighted AND have a sufficient effect-size floor. p_s0_gt_t2 is a one-sided permutation p-value for the paired contrast SS_S0 - SS_T2*; a low value means local S0 sensitivity explains the component's echo-wise structure significantly better than local T2* sensitivity, consistent with S0-driven noise (e.g., respiration or cardiac pulsation). The rho_star_perm > 0.6 floor prevents rejection of components where the S0 advantage is statistically significant but practically negligible."
         },
         {
             "functionname": "dec_left_op_right",
@@ -63,6 +70,32 @@
                 "tag_if_true": "Poor model fit"
             },
             "_comment": "Reject components whose echo-wise structure is poorly described by the linearized monoexponential model (R^2 < 0.2). When the model does not fit, the T2*/S0 decomposition and its p-values are not meaningful."
+        },
+        {
+            "functionname": "dec_left_op_right",
+            "parameters": {
+                "if_true": "rejected",
+                "if_false": "nochange",
+                "decide_comps": "unclassified",
+                "left": "slice_banding",
+                "op": ">",
+                "right": 0.11
+            },
+            "kwargs": {"tag_if_true": "Slice-banding artifact"},
+            "_comment": "Reject components whose weight map shows multiband/slice-leakage banding."
+        },
+        {
+            "functionname": "dec_left_op_right",
+            "parameters": {
+                "if_true": "rejected",
+                "if_false": "nochange",
+                "decide_comps": "unclassified",
+                "left": "spike",
+                "op": ">",
+                "right": 25
+            },
+            "kwargs": {"tag_if_true": "Transient spike"},
+            "_comment": "Reject components dominated by an isolated temporal transient (high time-series kurtosis)."
         },
         {
             "functionname": "dec_left_op_right",
