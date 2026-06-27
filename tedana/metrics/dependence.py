@@ -1448,8 +1448,8 @@ def compute_te_variance_permutation(
         balanced components are not flagged. The statistic is the weighted
         difference of the two single-basis (marginal) fits,
         ``D = sum_v w_v (f_S0,v - f_T2*,v)`` (equal to ``SS_S0 - SS_T2*``, the
-        full-model term cancelling), with a null that shuffles both bases
-        together so the test is calibrated despite the bases' differing shapes.
+        full-model term cancelling), with a Rademacher sign-flip null over the
+        per-voxel contrast values so the null is exactly zero-centered.
 
     Notes
     -----
@@ -1497,6 +1497,12 @@ def compute_te_variance_permutation(
     Note that permutations are performed within echo-availability strata
     only. The null is therefore: "alignment no better than random assignment
     within echo-availability groups."
+
+    - For ``p_s0_gt_t2``: Apply independent Rademacher (±1) signs to each
+      voxel's per-voxel contrast ``w_v * (f_S0,v - f_T2*,v)`` and sum. This
+      sign-flip null is exactly zero-centered regardless of basis asymmetry,
+      so the one-sided p-value correctly tests net S0-dominance without the
+      calibration bias introduced by shuffling bases.
 
     **Test statistics**
 
@@ -1681,37 +1687,27 @@ def compute_te_variance_permutation(
 
         return ss_total
 
-    def compute_contrast(chunk, perm_indices=None):
-        """Weighted (marginal S0 fit - marginal T2* fit) per component.
+    def compute_contrast_delta(chunk):
+        r"""Per-voxel weighted S0-vs-T2* contrast for a component chunk.
 
-        This is the paired S0-vs-T2* contrast. The shared full-model term
-        cancels in ``SS_S0 - SS_T2*``, so it reduces to the difference of the
-        two single-basis fits. Under permutation BOTH bases are shuffled
-        together (preserving the within-voxel basis pairing) to destroy local
-        alignment; the empirical null of this difference absorbs the asymmetry
-        between the two basis shapes, so the resulting one-sided p-value is
-        calibrated. Positive values indicate the component is more S0-weighted.
+        Returns an array of shape ``(n_valid_vox, n_chunk)`` whose entries are
+        ``w_v * (f_S0,v - f_T2*,v)`` with ``f = (phi . y)**2 / ||phi||**2``. The
+        column sum is the observed contrast ``obs_d = SS_S0 - SS_T2*``; a
+        sign-flip null over the voxel axis gives a zero-centered reference.
         """
-        n_chunk = next(iter(chunk.values()))["Y"].shape[2]
-        d_total = np.zeros(n_chunk)
+        parts = []
         for n_e, s in static.items():
             phi_s0 = s["phi_s0"]
             phi_t2 = s["phi_t2"]
             phi_s0_norm_sq = s["phi_s0_norm_sq"]
             phi_t2_norm_sq = s["phi_t2_norm_sq"]
-            if perm_indices is not None:
-                perm = perm_indices[n_e]
-                phi_s0 = phi_s0[perm]
-                phi_t2 = phi_t2[perm]
-                phi_s0_norm_sq = phi_s0_norm_sq[perm]
-                phi_t2_norm_sq = phi_t2_norm_sq[perm]
             cd = chunk[n_e]
             y = cd["Y"]
             weights = cd["weights"]
             f_s0 = np.einsum("ve,vec->vc", phi_s0, y, optimize=True) ** 2 / phi_s0_norm_sq[:, None]
             f_t2 = np.einsum("ve,vec->vc", phi_t2, y, optimize=True) ** 2 / phi_t2_norm_sq[:, None]
-            d_total += np.sum(weights * (f_s0 - f_t2), axis=0)
-        return d_total
+            parts.append(weights * (f_s0 - f_t2))
+        return np.concatenate(parts, axis=0)
 
     def _perm_indices(base_seed, i_perm):
         """Per-permutation index dict, generated on the fly (no large prealloc).
@@ -1745,37 +1741,43 @@ def compute_te_variance_permutation(
 
         obs_ss_t2[comp_slice] = compute_ss(chunk, "t2")
         obs_ss_s0[comp_slice] = compute_ss(chunk, "s0")
-        obs_d[comp_slice] = compute_contrast(chunk)
+        delta = compute_contrast_delta(chunk)  # (n_valid_vox, n_chunk)
+        obs_d[comp_slice] = delta.sum(axis=0)
+        n_valid_vox = delta.shape[0]
 
         def _run_block(i_perms, which, _chunk=chunk):
-            # Independent permutation streams per statistic (base seeds 0/1/2).
+            # Independent permutation streams per statistic (base seeds 0/1).
             if which == "t2":
                 return [compute_ss(_chunk, "t2", _perm_indices(0, i)) for i in i_perms]
             if which == "s0":
                 return [compute_ss(_chunk, "s0", _perm_indices(1, i)) for i in i_perms]
-            return [compute_contrast(_chunk, _perm_indices(2, i)) for i in i_perms]
 
         if n_threads == 1:
             nt2 = _run_block(trange(n_perm, desc=f"Perm T2* [{start}:{comp_slice.stop}]"), "t2")
             ns0 = _run_block(trange(n_perm, desc=f"Perm S0 [{start}:{comp_slice.stop}]"), "s0")
-            nd = _run_block(
-                trange(n_perm, desc=f"Perm S0>T2* [{start}:{comp_slice.stop}]"), "contrast"
-            )
         else:
             # Split permutations across workers so the chunk data is sent to
             # each worker once per block rather than once per permutation.
             perm_blocks = [b for b in np.array_split(np.arange(n_perm), n_threads) if len(b)]
             res = {}
-            for which in ("t2", "s0", "contrast"):
+            for which in ("t2", "s0"):
                 blocks = Parallel(n_jobs=n_threads)(
                     delayed(_run_block)(list(b), which) for b in perm_blocks
                 )
                 res[which] = [r for block in blocks for r in block]
-            nt2, ns0, nd = res["t2"], res["s0"], res["contrast"]
+            nt2, ns0 = res["t2"], res["s0"]
+
+        nd = np.empty((n_perm, delta.shape[1]))
+        for i in range(n_perm):
+            # Per-permutation Rademacher signs; seeded independently of thread/
+            # chunk split so the result is reproducible and invariant.
+            signs = np.random.default_rng([seed, 2, i]).integers(0, 2, size=n_valid_vox)
+            signs = signs.astype(np.float64) * 2.0 - 1.0
+            nd[i] = signs @ delta
+        null_d[:, comp_slice] = nd
 
         null_ss_t2[:, comp_slice] = np.asarray(nt2)
         null_ss_s0[:, comp_slice] = np.asarray(ns0)
-        null_d[:, comp_slice] = np.asarray(nd)
 
     # Compute kappa_star and rho_star from Type III SS
     total_ss = obs_ss_t2 + obs_ss_s0

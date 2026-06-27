@@ -563,3 +563,30 @@ def test_compute_te_dominance_reproducible_and_invariant():
     *_, p_a = dependence.compute_te_variance_permutation(n_threads=1, n_comp_chunk=1000, **kwargs)
     *_, p_b = dependence.compute_te_variance_permutation(n_threads=2, n_comp_chunk=2, **kwargs)
     assert np.array_equal(p_a, p_b)
+
+
+def test_p_s0_gt_t2_null_is_zero_centered():
+    """The recalibrated contrast uses a zero-centered sign-flip null.
+
+    A balanced T2*+S0 component (obs_d ~ 0) must give p_s0_gt_t2 ~ 0.5, and a
+    T2*-driven component (obs_d < 0) must be firmly non-significant (p > 0.5),
+    not pulled toward rejection by basis-shape bias.
+    """
+    tes, t2s, s0, amask, betas, weights = _make_te_variance_inputs(include_mixed=True)
+    *_, p_s0_gt_t2 = dependence.compute_te_variance_permutation(
+        echowise_pes=betas,
+        tes=tes,
+        s0_hat=s0,
+        t2s_hat=t2s,
+        adaptive_mask=amask,
+        spatial_weights=weights,
+        n_perm=1000,
+        n_threads=1,
+        seed=42,
+    )
+    # Component 0 = T2*-driven (obs_d < 0): not flagged, sits above 0.5.
+    assert p_s0_gt_t2[0] > 0.5
+    # Component 1 = S0-driven (obs_d > 0): flagged.
+    assert p_s0_gt_t2[1] < 0.05
+    # Component 3 = balanced mixed (obs_d ~ 0): symmetric null -> near 0.5.
+    assert 0.15 < p_s0_gt_t2[3] < 0.85
