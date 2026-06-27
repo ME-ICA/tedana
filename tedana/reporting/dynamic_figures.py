@@ -100,6 +100,13 @@ def _create_data_struct(comptable_path, color_mapping=color_mapping):
     df["kappa_rank"] = df["kappa"].rank(ascending=False).values
     df["var_exp_rank"] = df["var_exp"].rank(ascending=False).values
 
+    # The S0-vs-T2* dominance p-value is only present for trees that compute it
+    # (e.g., the permutation tree). Rank descending so rank 1 == highest p-value,
+    # matching the kappa/rho rank convention.
+    has_p_s0_gt_t2 = "p_s0_gt_t2" in df.columns
+    if has_p_s0_gt_t2:
+        df["p_s0_gt_t2_rank"] = df["p_s0_gt_t2"].rank(ascending=False).values
+
     # Remove unused columns to decrease size of final HTML
     # set errors to 'ignore' in case some columns do not exist in
     # a given data frame
@@ -115,23 +122,26 @@ def _create_data_struct(comptable_path, color_mapping=color_mapping):
     df["angle"] = df["var_exp"] / df["var_exp"].sum() * 2 * pi
     df.sort_values(by=["classification", "var_exp"], inplace=True)
 
-    cds = models.ColumnDataSource(
-        data=dict(
-            kappa=df["kappa"],
-            rho=df["rho"],
-            varexp=df["var_exp"],
-            varexprej=df["var_exp_rej"],
-            kappa_rank=df["kappa_rank"],
-            rho_rank=df["rho_rank"],
-            varexp_rank=df["var_exp_rank"],
-            component=[str(i) for i in df["component"]],
-            color=df["color"],
-            size=df["var_exp_size"],
-            classif=df["classification"],
-            classtag=df["classification_tags"],
-            angle=df["angle"],
-        )
+    data = dict(
+        kappa=df["kappa"],
+        rho=df["rho"],
+        varexp=df["var_exp"],
+        varexprej=df["var_exp_rej"],
+        kappa_rank=df["kappa_rank"],
+        rho_rank=df["rho_rank"],
+        varexp_rank=df["var_exp_rank"],
+        component=[str(i) for i in df["component"]],
+        color=df["color"],
+        size=df["var_exp_size"],
+        classif=df["classification"],
+        classtag=df["classification_tags"],
+        angle=df["angle"],
     )
+    if has_p_s0_gt_t2:
+        data["p_s0_gt_t2"] = df["p_s0_gt_t2"]
+        data["p_s0_gt_t2_rank"] = df["p_s0_gt_t2_rank"]
+
+    cds = models.ColumnDataSource(data=data)
 
     return cds
 
@@ -242,7 +252,15 @@ def _create_kr_plt(comptable_cds, kappa_elbow=None, rho_elbow=None):
 
 
 def _create_sorted_plt(
-    comptable_cds, n_comps, x_var, y_var, title=None, x_label=None, y_label=None, elbow=None
+    comptable_cds,
+    n_comps,
+    x_var,
+    y_var,
+    title=None,
+    x_label=None,
+    y_label=None,
+    elbow=None,
+    elbow_label="elbow",
 ):
     """
     Create dynamic sorted plots.
@@ -270,6 +288,9 @@ def _create_sorted_plt(
     elbow : :obj:`float` :obj:`int`
         The elbow threshold for kappa or rho to display on the plot
         Default=None
+
+    elbow_label : str
+        Text label for the horizontal threshold line. Default="elbow"
 
     Returns
     -------
@@ -313,17 +334,17 @@ def _create_sorted_plt(
             line_dash="dashed",
             name="elbow",
         )
-        elbow_label = models.Label(
+        elbow_label_obj = models.Label(
             x=20,
             y=elbow * 1.02,
             x_units="screen",
-            text="elbow",
+            text=elbow_label,
             text_color="#000033",
             text_alpha=0.75,
             text_font_size="10px",
         )
         fig.add_layout(elbow_line)
-        fig.add_layout(elbow_label)
+        fig.add_layout(elbow_label_obj)
 
     return fig
 

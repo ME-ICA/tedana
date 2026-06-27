@@ -216,11 +216,21 @@ def generate_metrics(
     if (
         ("p_t2" in required_metrics)
         or ("p_s0" in required_metrics)
+        or ("p_s0_gt_t2" in required_metrics)
         or ("kappa_star_perm" in required_metrics)
         or ("rho_star_perm" in required_metrics)
     ):
-        LGR.info("Running permutation test for spatially-specific TE-dependence (p_t2, p_s0)")
-        kappa_star_perm, rho_star_perm, p_t2, p_s0 = dependence.compute_te_variance_permutation(
+        LGR.info(
+            "Running permutation test for spatially-specific TE-dependence "
+            "(p_t2, p_s0, p_s0_gt_t2)"
+        )
+        (
+            kappa_star_perm,
+            rho_star_perm,
+            p_t2,
+            p_s0,
+            p_s0_gt_t2,
+        ) = dependence.compute_te_variance_permutation(
             echowise_pes=metric_maps["map echo betas"],
             tes=tes,
             s0_hat=s0map,
@@ -235,6 +245,7 @@ def generate_metrics(
         component_table["rho_star_perm"] = rho_star_perm
         component_table["p_t2"] = p_t2
         component_table["p_s0"] = p_s0
+        component_table["p_s0_gt_t2"] = p_s0_gt_t2
 
     if "map percent signal change" in required_metrics:
         LGR.info("Calculating percent signal change maps")

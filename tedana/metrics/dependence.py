@@ -1440,6 +1440,16 @@ def compute_te_variance_permutation(
         Permutation p-values testing spatial specificity of S0-alignment.
         Low values indicate the component's echo-wise structure specifically
         matches local S0 sensitivity (consistent with S0-driven fluctuations).
+    p_s0_gt_t2 : (n_comps,) array
+        One-sided permutation p-value for the paired contrast that the
+        component is more S0- than T2*-weighted. **Low** values indicate a
+        component significantly better explained by local S0 than by local T2*
+        sensitivity (a candidate for rejection as S0-driven noise); mixed and
+        balanced components are not flagged. The statistic is the weighted
+        difference of the two single-basis (marginal) fits,
+        ``D = sum_v w_v (f_S0,v - f_T2*,v)`` (equal to ``SS_S0 - SS_T2*``, the
+        full-model term cancelling), with a null that shuffles both bases
+        together so the test is calibrated despite the bases' differing shapes.
 
     Notes
     -----
@@ -1671,6 +1681,38 @@ def compute_te_variance_permutation(
 
         return ss_total
 
+    def compute_contrast(chunk, perm_indices=None):
+        """Weighted (marginal S0 fit - marginal T2* fit) per component.
+
+        This is the paired S0-vs-T2* contrast. The shared full-model term
+        cancels in ``SS_S0 - SS_T2*``, so it reduces to the difference of the
+        two single-basis fits. Under permutation BOTH bases are shuffled
+        together (preserving the within-voxel basis pairing) to destroy local
+        alignment; the empirical null of this difference absorbs the asymmetry
+        between the two basis shapes, so the resulting one-sided p-value is
+        calibrated. Positive values indicate the component is more S0-weighted.
+        """
+        n_chunk = next(iter(chunk.values()))["Y"].shape[2]
+        d_total = np.zeros(n_chunk)
+        for n_e, s in static.items():
+            phi_s0 = s["phi_s0"]
+            phi_t2 = s["phi_t2"]
+            phi_s0_norm_sq = s["phi_s0_norm_sq"]
+            phi_t2_norm_sq = s["phi_t2_norm_sq"]
+            if perm_indices is not None:
+                perm = perm_indices[n_e]
+                phi_s0 = phi_s0[perm]
+                phi_t2 = phi_t2[perm]
+                phi_s0_norm_sq = phi_s0_norm_sq[perm]
+                phi_t2_norm_sq = phi_t2_norm_sq[perm]
+            cd = chunk[n_e]
+            y = cd["Y"]
+            weights = cd["weights"]
+            f_s0 = np.einsum("ve,vec->vc", phi_s0, y, optimize=True) ** 2 / phi_s0_norm_sq[:, None]
+            f_t2 = np.einsum("ve,vec->vc", phi_t2, y, optimize=True) ** 2 / phi_t2_norm_sq[:, None]
+            d_total += np.sum(weights * (f_s0 - f_t2), axis=0)
+        return d_total
+
     def _perm_indices(base_seed, i_perm):
         """Per-permutation index dict, generated on the fly (no large prealloc).
 
@@ -1680,16 +1722,21 @@ def compute_te_variance_permutation(
         local_rng = np.random.default_rng([seed, base_seed, i_perm])
         return {n_e: local_rng.permutation(n_v) for n_e, n_v in n_vox_per_stratum.items()}
 
-    # Observed and null statistics, accumulated across component chunks.
+    # Observed and null statistics, accumulated across component chunks. Three
+    # statistics share the same permutation loop: the T2* and S0 spatial-
+    # specificity Type III SS (each permuting one basis) and the S0-vs-T2*
+    # contrast (permuting both bases together).
     obs_ss_t2 = np.empty(n_comps)
     obs_ss_s0 = np.empty(n_comps)
+    obs_d = np.empty(n_comps)
     null_ss_t2 = np.empty((n_perm, n_comps))
     null_ss_s0 = np.empty((n_perm, n_comps))
+    null_d = np.empty((n_perm, n_comps))
 
     chunk_size = n_comp_chunk if n_comp_chunk and n_comp_chunk > 0 else n_comps
     LGR.info(
-        f"Running permutation test: {n_perm} permutations for T2* and S0 separately "
-        f"(components in chunks of {min(chunk_size, n_comps)})"
+        f"Running permutation test: {n_perm} permutations for T2*, S0, and the "
+        f"S0-vs-T2* contrast (components in chunks of {min(chunk_size, n_comps)})"
     )
 
     for start in range(0, n_comps, chunk_size):
@@ -1698,33 +1745,37 @@ def compute_te_variance_permutation(
 
         obs_ss_t2[comp_slice] = compute_ss(chunk, "t2")
         obs_ss_s0[comp_slice] = compute_ss(chunk, "s0")
+        obs_d[comp_slice] = compute_contrast(chunk)
 
         def _run_block(i_perms, which, _chunk=chunk):
-            base = 0 if which == "t2" else 1
-            return [compute_ss(_chunk, which, _perm_indices(base, i)) for i in i_perms]
+            # Independent permutation streams per statistic (base seeds 0/1/2).
+            if which == "t2":
+                return [compute_ss(_chunk, "t2", _perm_indices(0, i)) for i in i_perms]
+            if which == "s0":
+                return [compute_ss(_chunk, "s0", _perm_indices(1, i)) for i in i_perms]
+            return [compute_contrast(_chunk, _perm_indices(2, i)) for i in i_perms]
 
         if n_threads == 1:
-            nt2 = _run_block(
-                trange(n_perm, desc=f"Permutation T2* [{start}:{comp_slice.stop}]"), "t2"
-            )
-            ns0 = _run_block(
-                trange(n_perm, desc=f"Permutation S0 [{start}:{comp_slice.stop}]"), "s0"
+            nt2 = _run_block(trange(n_perm, desc=f"Perm T2* [{start}:{comp_slice.stop}]"), "t2")
+            ns0 = _run_block(trange(n_perm, desc=f"Perm S0 [{start}:{comp_slice.stop}]"), "s0")
+            nd = _run_block(
+                trange(n_perm, desc=f"Perm S0>T2* [{start}:{comp_slice.stop}]"), "contrast"
             )
         else:
             # Split permutations across workers so the chunk data is sent to
             # each worker once per block rather than once per permutation.
             perm_blocks = [b for b in np.array_split(np.arange(n_perm), n_threads) if len(b)]
-            res_t2 = Parallel(n_jobs=n_threads)(
-                delayed(_run_block)(list(b), "t2") for b in perm_blocks
-            )
-            res_s0 = Parallel(n_jobs=n_threads)(
-                delayed(_run_block)(list(b), "s0") for b in perm_blocks
-            )
-            nt2 = [r for block in res_t2 for r in block]
-            ns0 = [r for block in res_s0 for r in block]
+            res = {}
+            for which in ("t2", "s0", "contrast"):
+                blocks = Parallel(n_jobs=n_threads)(
+                    delayed(_run_block)(list(b), which) for b in perm_blocks
+                )
+                res[which] = [r for block in blocks for r in block]
+            nt2, ns0, nd = res["t2"], res["s0"], res["contrast"]
 
         null_ss_t2[:, comp_slice] = np.asarray(nt2)
         null_ss_s0[:, comp_slice] = np.asarray(ns0)
+        null_d[:, comp_slice] = np.asarray(nd)
 
     # Compute kappa_star and rho_star from Type III SS
     total_ss = obs_ss_t2 + obs_ss_s0
@@ -1738,7 +1789,12 @@ def compute_te_variance_permutation(
     p_t2 = (np.sum(null_ss_t2 >= obs_ss_t2, axis=0) + 1) / (n_perm + 1)
     p_s0 = (np.sum(null_ss_s0 >= obs_ss_s0, axis=0) + 1) / (n_perm + 1)
 
-    return kappa_star, rho_star, p_t2, p_s0
+    # S0-vs-T2* contrast p-value: low p_s0_gt_t2 means the component is
+    # significantly more S0- than T2*-weighted (a candidate for rejection as
+    # S0-driven noise). Mixed/balanced components are not flagged.
+    p_s0_gt_t2 = (np.sum(null_d >= obs_d, axis=0) + 1) / (n_perm + 1)
+
+    return kappa_star, rho_star, p_t2, p_s0, p_s0_gt_t2
 
 
 def _orthogonalize_by_others(*, arr: np.ndarray) -> np.ndarray:

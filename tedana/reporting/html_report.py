@@ -397,6 +397,21 @@ def generate_report(io_generator: OutputGenerator, cluster_labels, similarity_t_
         y_label="Rho",
         elbow=rho_elbow,
     )
+    # Only trees that compute the S0-vs-T2* dominance contrast (e.g. the
+    # permutation tree) populate p_s0_gt_t2, so add its rank plot conditionally.
+    p_s0_gt_t2_sorted_plot = None
+    if "p_s0_gt_t2" in comptable_cds.data:
+        p_s0_gt_t2_sorted_plot = df._create_sorted_plt(
+            comptable_cds,
+            n_comps,
+            "p_s0_gt_t2_rank",
+            "p_s0_gt_t2",
+            title="p_s0_gt_t2 Rank",
+            x_label="Components sorted by p_s0_gt_t2",
+            y_label="p_s0_gt_t2",
+            elbow=0.05,
+            elbow_label="p < 0.05",
+        )
     varexp_pie_plot = df._create_varexp_pie_plt(
         comptable_cds,
         n_total=n_total,
@@ -417,6 +432,8 @@ def generate_report(io_generator: OutputGenerator, cluster_labels, similarity_t_
 
     # link all dynamic figures
     figs = [kappa_rho_plot, kappa_sorted_plot, rho_sorted_plot, varexp_pie_plot]
+    if p_s0_gt_t2_sorted_plot is not None:
+        figs.append(p_s0_gt_t2_sorted_plot)
 
     div_content = models.Div(width=500, height=750, height_policy="fixed")
 
@@ -424,14 +441,18 @@ def generate_report(io_generator: OutputGenerator, cluster_labels, similarity_t_
         df._link_figures(fig, comptable_cds, div_content, io_generator)
 
     # Create a layout
+    left_column_rows = [
+        layouts.row(kappa_rho_plot, varexp_pie_plot),
+        layouts.row(rho_sorted_plot, kappa_sorted_plot),
+    ]
+    if p_s0_gt_t2_sorted_plot is not None:
+        left_column_rows.append(layouts.row(p_s0_gt_t2_sorted_plot))
+
     app = layouts.gridplot(
         [
             [
                 layouts.row(
-                    layouts.column(
-                        layouts.row(kappa_rho_plot, varexp_pie_plot),
-                        layouts.row(rho_sorted_plot, kappa_sorted_plot),
-                    ),
+                    layouts.column(*left_column_rows),
                     layouts.column(div_content),
                 )
             ]

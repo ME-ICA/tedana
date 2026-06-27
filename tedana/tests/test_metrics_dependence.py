@@ -331,12 +331,13 @@ def test_compute_countnoise_correctness():
     assert np.array_equal(countnoise, expected)
 
 
-def _make_te_variance_inputs(seed=0, n_vox=200, n_echos=5):
+def _make_te_variance_inputs(seed=0, n_vox=200, n_echos=5, include_mixed=False):
     """Build controlled echo-wise betas with known T2*/S0 character.
 
     Returns inputs at the *seconds* scale (tedana's internal convention, per
     BIDS), with one perfectly T2*-driven component, one perfectly S0-driven
-    component, and one pure-noise component.
+    component, and one pure-noise component. If ``include_mixed`` is True a
+    fourth, balanced T2*+S0 component is appended.
     """
     rng = np.random.default_rng(seed)
     # Seconds per BIDS convention -- this is what tedana passes internally.
@@ -347,7 +348,8 @@ def _make_te_variance_inputs(seed=0, n_vox=200, n_echos=5):
     s0 = rng.uniform(3000.0, 8000.0, n_vox)
     adaptive_mask = np.full(n_vox, n_echos, dtype=int)
 
-    echo_betas = np.zeros((n_vox, n_echos, 3))
+    n_comp = 4 if include_mixed else 3
+    echo_betas = np.zeros((n_vox, n_echos, n_comp))
     for v in range(n_vox):
         phi_s0 = np.exp(-tes / t2s[v])
         phi_t2 = s0[v] * np.exp(-tes / t2s[v]) * tes / t2s[v] ** 2
@@ -356,8 +358,11 @@ def _make_te_variance_inputs(seed=0, n_vox=200, n_echos=5):
         echo_betas[v, :, 0] = phi_t2 + 0.02 * rng.standard_normal(n_echos)  # T2*
         echo_betas[v, :, 1] = phi_s0 + 0.02 * rng.standard_normal(n_echos)  # S0
         echo_betas[v, :, 2] = rng.standard_normal(n_echos)  # noise
+        if include_mixed:
+            # Balanced T2*+S0 mixture (both contribute equally).
+            echo_betas[v, :, 3] = phi_t2 + phi_s0 + 0.02 * rng.standard_normal(n_echos)
 
-    spatial_weights = np.ones((n_vox, 3))
+    spatial_weights = np.ones((n_vox, n_comp))
     return tes, t2s, s0, adaptive_mask, echo_betas, spatial_weights
 
 
@@ -432,7 +437,7 @@ def test_compute_te_variance_permutation_not_degenerate_at_seconds_scale():
     """
     tes, t2s, s0, amask, betas, weights = _make_te_variance_inputs()
 
-    _, _, p_t2, p_s0 = dependence.compute_te_variance_permutation(
+    _, _, p_t2, p_s0, _ = dependence.compute_te_variance_permutation(
         echowise_pes=betas,
         tes=tes,
         s0_hat=s0,
@@ -468,9 +473,9 @@ def test_compute_te_variance_permutation_reproducible_and_thread_invariant():
         seed=7,
     )
 
-    _, _, p_t2_a, p_s0_a = dependence.compute_te_variance_permutation(n_threads=1, **kwargs)
-    _, _, p_t2_b, p_s0_b = dependence.compute_te_variance_permutation(n_threads=1, **kwargs)
-    _, _, p_t2_par, p_s0_par = dependence.compute_te_variance_permutation(n_threads=2, **kwargs)
+    _, _, p_t2_a, p_s0_a, _ = dependence.compute_te_variance_permutation(n_threads=1, **kwargs)
+    _, _, p_t2_b, p_s0_b, _ = dependence.compute_te_variance_permutation(n_threads=1, **kwargs)
+    _, _, p_t2_par, p_s0_par, _ = dependence.compute_te_variance_permutation(n_threads=2, **kwargs)
 
     # Same seed -> identical results.
     assert np.array_equal(p_t2_a, p_t2_b)
@@ -500,14 +505,61 @@ def test_compute_te_variance_permutation_chunk_invariant():
         seed=11,
     )
 
-    ks_all, rs_all, p_t2_all, p_s0_all = dependence.compute_te_variance_permutation(
+    ks_all, rs_all, p_t2_all, p_s0_all, pd_all = dependence.compute_te_variance_permutation(
         n_comp_chunk=1000, **kwargs
     )
-    ks_ch, rs_ch, p_t2_ch, p_s0_ch = dependence.compute_te_variance_permutation(
+    ks_ch, rs_ch, p_t2_ch, p_s0_ch, pd_ch = dependence.compute_te_variance_permutation(
         n_comp_chunk=1, **kwargs
     )
 
     assert np.array_equal(p_t2_all, p_t2_ch)
     assert np.array_equal(p_s0_all, p_s0_ch)
+    assert np.array_equal(pd_all, pd_ch)
     assert np.allclose(ks_all, ks_ch, equal_nan=True)
     assert np.allclose(rs_all, rs_ch, equal_nan=True)
+
+
+def test_compute_te_dominance_flags_s0_not_t2_or_mixed():
+    """One-sided S0>T2* contrast flags S0-dominant components only.
+
+    Low p_s0_gt_t2 means the component is significantly *more* S0- than
+    T2*-weighted (reject as noise). A T2*-driven component must not be flagged,
+    a pure-noise component must not be flagged, and -- crucially for the use
+    case -- a balanced T2*+S0 *mixed* component must be RETAINED (not flagged).
+    """
+    tes, t2s, s0, amask, betas, weights = _make_te_variance_inputs(include_mixed=True)
+
+    *_, p_s0_gt_t2 = dependence.compute_te_variance_permutation(
+        echowise_pes=betas,
+        tes=tes,
+        s0_hat=s0,
+        t2s_hat=t2s,
+        adaptive_mask=amask,
+        spatial_weights=weights,
+        n_perm=500,
+        n_threads=1,
+        seed=42,
+    )
+
+    # comps: 0=T2*, 1=S0, 2=noise, 3=balanced mix
+    assert p_s0_gt_t2[1] < 0.05  # S0-dominant -> flagged for rejection
+    assert p_s0_gt_t2[0] > 0.05  # T2*-driven -> retained
+    assert p_s0_gt_t2[3] > 0.05  # balanced mixed -> retained
+
+
+def test_compute_te_dominance_reproducible_and_invariant():
+    """S0>T2* contrast is reproducible and invariant to threads/chunking."""
+    tes, t2s, s0, amask, betas, weights = _make_te_variance_inputs(n_vox=150, include_mixed=True)
+    kwargs = dict(
+        echowise_pes=betas,
+        tes=tes,
+        s0_hat=s0,
+        t2s_hat=t2s,
+        adaptive_mask=amask,
+        spatial_weights=weights,
+        n_perm=200,
+        seed=5,
+    )
+    *_, p_a = dependence.compute_te_variance_permutation(n_threads=1, n_comp_chunk=1000, **kwargs)
+    *_, p_b = dependence.compute_te_variance_permutation(n_threads=2, n_comp_chunk=2, **kwargs)
+    assert np.array_equal(p_a, p_b)

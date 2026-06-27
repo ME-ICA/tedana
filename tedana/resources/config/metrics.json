@@ -45,6 +45,10 @@
             "map echo betas",
             "map weight"
         ],
+        "p_s0_gt_t2": [
+            "map echo betas",
+            "map weight"
+        ],
         "countnoise": [
             "map weight",
             "map weight clusterized"

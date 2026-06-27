@@ -112,3 +112,63 @@ def test_plot_heatmap_nonfinite_distances_warns_and_succeeds(tmp_path):
         )
 
     assert out_file.exists()
+
+
+def _write_comptable(path, with_p_s0_gt_t2=True):
+    """Write a minimal component table TSV for dynamic-figure tests."""
+    n = 6
+    rng = np.random.default_rng(0)
+    data = {
+        "Component": [f"ICA_{i:03d}" for i in range(n)],
+        "kappa": rng.uniform(5, 40, n),
+        "rho": rng.uniform(5, 20, n),
+        "variance explained": rng.uniform(0.1, 5, n),
+        "normalized variance explained": rng.uniform(0.001, 0.05, n),
+        "Var Exp of rejected to accepted": rng.uniform(0, 1, n),
+        "classification": ["accepted", "rejected"] * (n // 2),
+        "classification_tags": ["Likely BOLD"] * n,
+    }
+    if with_p_s0_gt_t2:
+        data["p_s0_gt_t2"] = rng.uniform(0.001, 1.0, n)
+    pd.DataFrame(data).to_csv(path, sep="\t", index=False)
+
+
+def test_create_data_struct_includes_p_s0_gt_t2_rank(tmp_path):
+    """The data source gains p_s0_gt_t2 and its (descending) rank when present."""
+    path = tmp_path / "comptable.tsv"
+    _write_comptable(path, with_p_s0_gt_t2=True)
+    cds = reporting.dynamic_figures._create_data_struct(str(path))
+    assert "p_s0_gt_t2" in cds.data
+    assert "p_s0_gt_t2_rank" in cds.data
+    # Rank 1 == highest p, consistent with the kappa/rho rank convention.
+    vals = np.asarray(cds.data["p_s0_gt_t2"])
+    ranks = np.asarray(cds.data["p_s0_gt_t2_rank"])
+    assert ranks[np.argmax(vals)] == 1
+
+
+def test_create_data_struct_without_p_s0_gt_t2(tmp_path):
+    """The data source omits p_s0_gt_t2 fields when the metric is absent."""
+    path = tmp_path / "comptable.tsv"
+    _write_comptable(path, with_p_s0_gt_t2=False)
+    cds = reporting.dynamic_figures._create_data_struct(str(path))
+    assert "p_s0_gt_t2" not in cds.data
+    assert "p_s0_gt_t2_rank" not in cds.data
+
+
+def test_create_sorted_plt_p_s0_gt_t2(tmp_path):
+    """A 'p_s0_gt_t2 Rank' sorted plot can be built with a custom elbow label."""
+    path = tmp_path / "comptable.tsv"
+    _write_comptable(path, with_p_s0_gt_t2=True)
+    cds = reporting.dynamic_figures._create_data_struct(str(path))
+    fig = reporting.dynamic_figures._create_sorted_plt(
+        cds,
+        6,
+        "p_s0_gt_t2_rank",
+        "p_s0_gt_t2",
+        title="p_s0_gt_t2 Rank",
+        x_label="Components sorted by p_s0_gt_t2",
+        y_label="p_s0_gt_t2",
+        elbow=0.05,
+        elbow_label="p < 0.05",
+    )
+    assert fig.title.text == "p_s0_gt_t2 Rank"
