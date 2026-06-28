@@ -37,9 +37,6 @@ elbow-thresholded `kappa`/`rho`.
 
 ![Permutation decision tree flowchart](figures/fig_tree_flowchart.png)
 
-*(Note: the figure above reflects an earlier two-gate version of the tree. The current
-tree has four rejection gates as described below; an updated figure is pending.)*
-
 This tree is **noise-rejection oriented**: it tries to throw out clear noise and keep
 everything else, rather than trying to confirm BOLD. There are **four rejection gates**;
 every other node accepts (and merely tags). Reading top to bottom:
@@ -123,7 +120,7 @@ the periodic, high-spatial-frequency structure characteristic of multiband (SMS)
 slice-leakage (see `new_metrics.md` §9). This check is orthogonal to all
 echo-dependence metrics: a component can have perfectly legitimate T₂\*-shaped echoes
 *and* a banded weight map. Real signal scores ≈ 0.001; confirmed artifacts reach
-0.10–0.15. On the example run, ICA_117 (0.154), ICA_003 (0.117), and ICA_015 (0.109)
+0.10–0.15. On the example run, ICA_117 (0.175), ICA_003 (0.138), and ICA_015 (0.124)
 all exceed the threshold.
 
 ### Node 5 — reject transient spike artifacts
@@ -196,22 +193,22 @@ Tracing the components through the four rejection gates:
 | Node | Rule | Outcome | n |
 |------|------|---------|---|
 | 2 | `p_s0_gt_t2 < 0.05` AND `rho_star_perm > 0.6` → **reject** | `S0-dominant` | **4** |
-| 3 | `r2_full < 0.2` → **reject** | `Poor model fit` | — |
-| 4 | `slice_banding > 0.10` → **reject** | `Slice-banding artifact` | — |
-| 5 | `spike > 15` → **reject** | `Transient spike` | — |
-| 6 | both `p > 0.05` → accept | `Non-specific TE pattern` | — |
-| 7 | `kappa* > 0.8` & `p_t2 < 0.05` → accept | `T2*-aligned (strong)` | — |
-| 8 | `p_t2 < 0.05` & `p_s0 < 0.05` → accept | `Mixed T2*/S0` | — |
-| 9 | `kappa* > 0.5` & `p_t2 < 0.05` → accept | `T2*-aligned (moderate)` | — |
-| 10 | remaining → accept | `Likely BOLD` | — |
+| 3 | `r2_full < 0.2` → **reject** | `Poor model fit` | **2** |
+| 4 | `slice_banding > 0.10` → **reject** | `Slice-banding artifact` | **6** |
+| 5 | `spike > 15` → **reject** | `Transient spike` | **6** |
+| 6 | both `p > 0.05` → accept | `Non-specific TE pattern` | 0 |
+| 7 | `kappa* > 0.8` & `p_t2 < 0.05` → accept | `T2*-aligned (strong)` | 19 |
+| 8 | `p_t2 < 0.05` & `p_s0 < 0.05` → accept | `Mixed T2*/S0` | 65 |
+| 9 | `kappa* > 0.5` & `p_t2 < 0.05` → accept | `T2*-aligned (moderate)` | 22 |
+| 10 | remaining → accept | `Likely BOLD` | 9 |
 
-The final tally is **17 rejected, 116 accepted, retaining 69.7% of the variance**. All
-four rejection gates contribute to the 17 rejections; Node 2 accounts for 4, and Nodes
-3–5 together account for the remaining 13. Named examples: ICA_117 (slice_banding =
-0.154) and ICA_015 (0.109) are caught by the slice-banding gate; ICA_003 (spike = 45),
-ICA_070 (40), ICA_075 (44), ICA_009 (19), and several others with scores up to 205 are
-caught by the spike gate. Note that ICA_003 has both spike (45) and slice-banding (0.117)
-signatures — whichever gate fires first catches it — illustrating the principle from
+The final tally is **18 rejected, 115 accepted, retaining 68.0% of the variance**. The
+four rejection gates split as 4 / 2 / 6 / 6 (Nodes 2–5). Named examples: ICA_117
+(slice_banding = 0.175), ICA_015 (0.124), and ICA_003 (0.138) are caught by the
+slice-banding gate; ICA_070 (spike = 40), ICA_075 (44), ICA_009 (19), ICA_036 (90),
+ICA_039 (58), and ICA_056 (35) are caught by the spike gate. Note that ICA_003 has
+*both* a slice-banding (0.138) and a spike (45) signature — the slice-banding gate
+(Node 4) fires first — illustrating the principle from
 `new_metrics.md` §8: some artifacts are invisible to every echo-dependence metric yet
 are unambiguously identified by orthogonal spatial or temporal screens.
 
@@ -227,7 +224,7 @@ Things worth flagging:
   survive: they are not flagged by the recalibrated `p_s0_gt_t2` (which requires the
   S₀ fraction to be *clearly dominant*, not merely above 0.5), and they carry no
   artifact signature. This retains substantial signal that older trees discarded.
-- **The accepted set carries 69.7% of the variance**, far more than tree designs that
+- **The accepted set carries 68.0% of the variance**, far more than tree designs that
   rejected mixed components. The four-gate tree is noise-targeted rather than BOLD-confirmatory.
 - **The recalibrated S₀ gate rejects only 4 components**, compared to 53 under the old
   spatial-permutation null (34 of which were false rejections of T₂\*-dominant
@@ -261,7 +258,7 @@ component is S₀-dominated rather than ranking components against each other, a
 screens for artifact signatures outside the echo-dependence model entirely — but it is
 also the most dependent on the T₂\*/S₀ maps being correct and on the metrics receiving
 them in the expected units. On the real run it rejects 17 components and retains 116
-(69.7% of variance), including all mixed-BOLD components. That makes it **less
+(68.0% of variance), including all mixed-BOLD components. That makes it **less
 aggressive** than most trees — deliberately, since its stated goal is to remove clear
 noise and keep mixtures.
 
@@ -276,7 +273,7 @@ echoes poorly (`r2_full < 0.2`), if its weight map shows spatial slice banding
 (`slice_banding > 0.10`), or if its time series contains a transient spike (`spike > 15`).
 Everything else is accepted and given a descriptive tag (strong/moderate T₂\*-aligned,
 mixed, non-specific, or likely-BOLD). This makes it a **noise-rejection** tree rather
-than a BOLD-confirmation one: on the example run it keeps 116/133 components and 69.7%
+than a BOLD-confirmation one: on the example run it keeps 115/133 components and 68.0%
 of the variance, removing only the 17 that are statistically noise by one or more of
 those four criteria. The whole thing hinges on the permutation p-values being
 informative, so the durable habit is to check that some components actually reach

@@ -391,7 +391,7 @@ The recalibrated metric flags **12 components** as significantly S₀-dominant
 (`p_s0_gt_t2 < 0.05`), **all 12** with `rho_star > kappa_star`. Zero of the 34
 formerly false-rejected T₂\*-dominant components are flagged.
 
-(figure pending)
+![Recalibrated p_s0_gt_t2: every flagged component is S0-dominant](figures/fig7_psig_recalibrated.png)
 
 ### Interpretation
 
@@ -461,11 +461,11 @@ over the three axes**. The product ensures both conditions — overall slice-str
 
 Real signal scores approximately 0.001; slice-artifact components are roughly 100×
 higher. On the example run the three human-labelled slice artifacts score ICA_117 =
-0.154, ICA_003 = 0.117, and ICA_015 = 0.109.
+0.175, ICA_003 = 0.138, and ICA_015 = 0.124.
 
 **Reject gate:** `slice_banding > 0.10`
 
-(figure pending)
+![slice_banding: artifacts ~100x above signal](figures/fig8_slice_banding.png)
 
 ---
 
@@ -495,7 +495,7 @@ component scores approximately 3. The distribution has a clear gap between 13.5 
 
 **Reject gate:** `spike > 15`
 
-(figure pending)
+![spike: clear gap between signal and noise](figures/fig9_spike.png)
 
 ---
 
@@ -563,6 +563,6 @@ produced 34 false rejections; the replacement Rademacher sign-flip null is zero-
 by construction and flags exactly **12** genuinely S₀-dominant components with **zero**
 false rejections. The `permutation` tree rejects on four gates — S₀-dominance (with an
 effect-size floor `rho_star_perm > 0.6`), poor model fit, slice banding, and transient
-spike — retaining **116** of 133 components and **69.7%** of the variance. The standing
+spike — retaining **115** of 133 components and **68.0%** of the variance. The standing
 caution is unchanged: always confirm some components reach `p < 0.05` before relying on
 the tree's finer T₂\*/S₀ distinctions.
