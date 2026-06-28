@@ -249,8 +249,11 @@ def generate_metrics(
 
     if "slice_banding" in required_metrics:
         LGR.info("Calculating slice-banding artifact metric")
+        # Use the squared (magnitude) weights -- the same map saved as
+        # "AveragingWeights". Slice banding is a magnitude phenomenon; on the raw
+        # *signed* "map weight" the per-slice profile cancels and the banding is lost.
         component_table["slice_banding"] = artifact.compute_slice_banding(
-            weight_maps=metric_maps["map weight"],
+            weight_maps=metric_maps["map weight"] ** 2,
             mask_img=mask_img,
         )
 
