@@ -30,7 +30,6 @@ def generate_metrics(
     mixing: npt.NDArray,
     adaptive_mask: npt.NDArray,
     t2smap: npt.NDArray,
-    s0map: npt.NDArray,
     tes: Union[List[int], List[float], npt.NDArray],
     mask_img: nb.Nifti1Image,
     n_independent_echos: int = None,
@@ -57,6 +56,9 @@ def generate_metrics(
         for that voxel.
         This mask may be thresholded; for example, with values less than 3 set to 0.
         For more information on thresholding, see `make_adaptive_mask`.
+    t2smap : (Mb) array_like
+        T2* map, in seconds, in the same voxels as `data_cat`.
+        Used by the kappa_star/rho_star and permutation metrics.
     tes : list
         List of echo times associated with `data_cat`, in seconds
     n_independent_echos : int
@@ -202,7 +204,6 @@ def generate_metrics(
         kappa_star, rho_star, f_t2star, f_s0, r2_full = dependence.compute_te_variance(
             echowise_pes=metric_maps["map echo betas"],
             tes=tes,
-            s0_hat=s0map,
             t2s_hat=t2smap,
             adaptive_mask=adaptive_mask,
             spatial_weights=metric_maps["map weight"] ** 2,
@@ -233,7 +234,6 @@ def generate_metrics(
         ) = dependence.compute_te_variance_permutation(
             echowise_pes=metric_maps["map echo betas"],
             tes=tes,
-            s0_hat=s0map,
             t2s_hat=t2smap,
             adaptive_mask=adaptive_mask,
             spatial_weights=metric_maps["map weight"] ** 2,

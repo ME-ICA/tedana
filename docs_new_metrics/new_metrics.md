@@ -533,11 +533,11 @@ A few supporting changes were needed and are worth noting:
 - **`map echo betas`** (the unstandardized per-echo ICA betas, `Y` in §3) is now
   computed whenever any of the new metrics is requested — previously it was only
   produced in `verbose` mode. The new metrics depend on it.
-- **S₀ and T₂\* maps are passed into the metric calculation.** The bases in §2 need
-  voxel-wise S₀ and T₂\*, so `generate_metrics` (and `tedpca`) now receive `s0map`
-  and `t2smap`. Volume-wise (4D) maps are supported and averaged over time.
-- A new **`--s0map`** command-line option lets you supply a precomputed S₀ map,
-  mirroring the existing `--t2smap`.
+- **The T₂\* map is passed into the metric calculation.** The bases in §2 need
+  voxel-wise T₂\*, so `generate_metrics` (and `tedpca`) now receive `t2smap`.
+  Volume-wise (4D) maps are supported and averaged over time. No S₀ map is needed:
+  within a voxel, S₀ only rescales φ_T₂\*, and rescaling a regressor doesn't change
+  any of the fitted sums of squares, so φ_T₂\* is computed without it.
 - The classic `minimal` decision tree now also lists `kappa_star` and `rho_star` as
   necessary metrics, so they are available there too.
 

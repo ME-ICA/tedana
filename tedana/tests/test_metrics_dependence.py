@@ -383,7 +383,6 @@ def test_compute_te_variance_valid_at_seconds_scale():
     kappa_star, rho_star, _, _, _ = dependence.compute_te_variance(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -408,7 +407,6 @@ def test_compute_te_variance_unit_invariant_with_matching_bounds():
     ks_s, rs_s, _, _, r2_s = dependence.compute_te_variance(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -418,7 +416,6 @@ def test_compute_te_variance_unit_invariant_with_matching_bounds():
     ks_ms, rs_ms, _, _, r2_ms = dependence.compute_te_variance(
         echowise_pes=betas,
         tes=tes * 1000.0,
-        s0_hat=s0,
         t2s_hat=t2s * 1000.0,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -444,7 +441,6 @@ def test_compute_te_variance_permutation_not_degenerate_at_seconds_scale():
     _, _, p_t2, p_s0, _ = dependence.compute_te_variance_permutation(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -469,7 +465,6 @@ def test_compute_te_variance_permutation_reproducible_and_thread_invariant():
     kwargs = dict(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -500,7 +495,6 @@ def test_compute_te_variance_permutation_chunk_invariant():
     kwargs = dict(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -536,7 +530,6 @@ def test_compute_te_dominance_flags_s0_not_t2_or_mixed():
     *_, p_s0_gt_t2 = dependence.compute_te_variance_permutation(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -557,7 +550,6 @@ def test_compute_te_dominance_reproducible_and_invariant():
     kwargs = dict(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,
@@ -580,7 +572,6 @@ def test_p_s0_gt_t2_null_is_zero_centered():
     *_, p_s0_gt_t2 = dependence.compute_te_variance_permutation(
         echowise_pes=betas,
         tes=tes,
-        s0_hat=s0,
         t2s_hat=t2s,
         adaptive_mask=amask,
         spatial_weights=weights,

@@ -925,7 +925,6 @@ def compute_kappa_rho_difference(*, kappa: np.ndarray, rho: np.ndarray) -> np.nd
 def compute_te_variance(
     echowise_pes: np.ndarray,
     tes: np.ndarray,
-    s0_hat: np.ndarray,
     t2s_hat: np.ndarray,
     adaptive_mask: np.ndarray,
     spatial_weights: np.ndarray,
@@ -948,12 +947,9 @@ def compute_te_variance(
     tes : (n_echos,) array
         Echo times in seconds (per BIDS convention, matching tedana's internal
         units). Must be in the same units as ``t2s_hat``.
-    s0_hat : (n_voxels,) or (n_voxels, n_vols) array
-        Voxel-wise (or voxel- and volume-wise) baseline S0 estimates from
-        monoexponential fitting.
     t2s_hat : (n_voxels,) or (n_voxels, n_vols) array
         Voxel-wise (or voxel- and volume-wise) baseline T2* estimates from
-        monoexponential fitting.
+        monoexponential fitting. No S0 map is needed; see Notes.
     adaptive_mask : (n_voxels,) array of int
         Number of valid echoes per voxel (used to truncate echo-wise fits
         and compute voxel-wise degrees of freedom).
@@ -1000,6 +996,11 @@ def compute_te_variance(
 
        - φ_S0 = ∂S/∂S0 = exp(-TE/T2*)
        - φ_T2* = ∂S/∂T2* = S0·exp(-TE/T2*)·TE/T2*²
+
+       Within a voxel, S0 only rescales φ_T2*, and rescaling a regressor does
+       not change any fitted sum of squares, F-statistic, or R². φ_T2* is
+       therefore computed as exp(-TE/T2*)·TE/T2*², without S0, and both basis
+       functions depend only on the voxel's T2*.
 
     2. Fits three nested linear models to the echo-wise component betas:
 
@@ -1121,18 +1122,10 @@ def compute_te_variance(
     calculate_dependence_metrics : Traditional kappa/rho calculation using
         simpler basis functions (µ and TE×µ) and averaged F-statistics.
     """
-    if not (
-        echowise_pes.shape[0] == s0_hat.shape[0] == t2s_hat.shape[0] == adaptive_mask.shape[0]
-    ):
+    if not (echowise_pes.shape[0] == t2s_hat.shape[0] == adaptive_mask.shape[0]):
         raise ValueError(
-            f"echowise_pes ({echowise_pes.shape[0]}), s0_hat ({s0_hat.shape[0]}), "
-            f"t2s_hat ({t2s_hat.shape[0]}), and adaptive_mask ({adaptive_mask.shape[0]}) "
-            "must have the same number of voxels"
-        )
-    if not s0_hat.ndim == t2s_hat.ndim:
-        raise ValueError(
-            f"s0_hat ({s0_hat.ndim}) and t2s_hat ({t2s_hat.ndim}) must have the same number of "
-            "dimensions"
+            f"echowise_pes ({echowise_pes.shape[0]}), t2s_hat ({t2s_hat.shape[0]}), and "
+            f"adaptive_mask ({adaptive_mask.shape[0]}) must have the same number of voxels"
         )
     if echowise_pes.shape[1] != len(tes):
         raise ValueError(
@@ -1153,7 +1146,7 @@ def compute_te_variance(
         )
 
     # Detect whether baseline estimates are voxel-wise or voxel+volume-wise
-    volume_wise = s0_hat.ndim == 2
+    volume_wise = t2s_hat.ndim == 2
 
     # Initialize voxel-wise output arrays (will be aggregated at the end)
     f_t2star_vox = np.full((n_voxels, n_comps), np.nan)
@@ -1174,19 +1167,15 @@ def compute_te_variance(
         voxel_mask = adaptive_mask == n_e
         voxel_indices = np.where(voxel_mask)[0]
 
-        # Filter for valid baseline estimates (positive S0 and T2* within bounds)
+        # Filter for valid baseline estimates (T2* within bounds)
         if volume_wise:
             valid_baseline = np.all(
-                (s0_hat[voxel_indices] > 0)
-                & (t2s_hat[voxel_indices] >= t2s_min)
-                & (t2s_hat[voxel_indices] <= t2s_max),
+                (t2s_hat[voxel_indices] >= t2s_min) & (t2s_hat[voxel_indices] <= t2s_max),
                 axis=1,
             )
         else:
-            valid_baseline = (
-                (s0_hat[voxel_indices] > 0)
-                & (t2s_hat[voxel_indices] >= t2s_min)
-                & (t2s_hat[voxel_indices] <= t2s_max)
+            valid_baseline = (t2s_hat[voxel_indices] >= t2s_min) & (
+                t2s_hat[voxel_indices] <= t2s_max
             )
 
         voxel_indices = voxel_indices[valid_baseline]
@@ -1198,7 +1187,6 @@ def compute_te_variance(
         # Compute basis functions for all voxels in batch
         if volume_wise:
             # (n_vox_batch, n_vols)
-            s0_batch = s0_hat[voxel_indices]
             t2s_batch = t2s_hat[voxel_indices]
 
             # phi_s0: (n_vox_batch, n_e) - averaged over volumes
@@ -1210,27 +1198,21 @@ def compute_te_variance(
 
             # phi_t2: (n_vox_batch, n_e)
             phi_t2 = np.mean(
-                s0_batch[:, None, :]
-                * np.exp(-tes_v[None, :, None] / t2s_batch[:, None, :])
+                np.exp(-tes_v[None, :, None] / t2s_batch[:, None, :])
                 * tes_v[None, :, None]
                 / (t2s_batch[:, None, :] ** 2),
                 axis=2,
             )
         else:
             # (n_vox_batch,) baseline estimates
-            s0_batch = s0_hat[voxel_indices]
             t2s_batch = t2s_hat[voxel_indices]
 
             # phi_s0: (n_vox_batch, n_e)
             phi_s0 = np.exp(-tes_v[None, :] / t2s_batch[:, None])
 
-            # phi_t2: (n_vox_batch, n_e)
-            phi_t2 = (
-                s0_batch[:, None]
-                * np.exp(-tes_v[None, :] / t2s_batch[:, None])
-                * tes_v[None, :]
-                / (t2s_batch[:, None] ** 2)
-            )
+            # phi_t2: (n_vox_batch, n_e). S0 is omitted because it only rescales
+            # this regressor, which does not change the fit.
+            phi_t2 = phi_s0 * tes_v[None, :] / (t2s_batch[:, None] ** 2)
 
         # Extract echo-wise parameter estimates for this batch: (n_vox_batch, n_e, n_comps)
         y = echowise_pes[voxel_indices, :n_e, :]
@@ -1370,7 +1352,6 @@ def compute_te_variance(
 def compute_te_variance_permutation(
     echowise_pes: np.ndarray,
     tes: np.ndarray,
-    s0_hat: np.ndarray,
     t2s_hat: np.ndarray,
     adaptive_mask: np.ndarray,
     spatial_weights: np.ndarray,
@@ -1396,10 +1377,10 @@ def compute_te_variance_permutation(
     tes : (n_echos,) array
         Echo times in seconds (per BIDS convention, matching tedana's internal
         units). Must be in the same units as ``t2s_hat``.
-    s0_hat : (n_voxels,) or (n_voxels, n_vols) array
-        Baseline S0 estimates. If 2D, averaged over volumes.
     t2s_hat : (n_voxels,) or (n_voxels, n_vols) array
-        Baseline T2* estimates. If 2D, averaged over volumes.
+        Baseline T2* estimates. If 2D, averaged over volumes. No S0 map is
+        needed, because S0 only rescales φ_T2* within a voxel, which does not
+        change the fit (see :func:`compute_te_variance`).
     adaptive_mask : (n_voxels,) array of int
         Number of valid echoes per voxel.
     spatial_weights : (n_voxels, n_comps) array
@@ -1533,9 +1514,9 @@ def compute_te_variance_permutation(
        If the linearization is poor (large fluctuations, nonlinear effects),
        the interpretation weakens.
 
-    2. *Map quality dependence*: The test assumes the provided s0_hat and
-       t2s_hat are meaningful voxelwise quantities. If T2*/S0 maps are noisy
-       or biased, the null distribution becomes wider and power decreases.
+    2. *Map quality dependence*: The test assumes the provided t2s_hat is a
+       meaningful voxelwise quantity. If the T2* map is noisy or biased, the
+       null distribution becomes wider and power decreases.
        P-values are conditional on map quality.
 
     3. *Physiological interpretation*: This test identifies components whose
@@ -1552,11 +1533,9 @@ def compute_te_variance_permutation(
     assumptions entirely and directly tests the spatial specificity that
     distinguishes BOLD from other echo-wise structure.
     """
-    if not (
-        echowise_pes.shape[0] == s0_hat.shape[0] == t2s_hat.shape[0] == adaptive_mask.shape[0]
-    ):
+    if not (echowise_pes.shape[0] == t2s_hat.shape[0] == adaptive_mask.shape[0]):
         raise ValueError(
-            "echowise_pes, s0_hat, t2s_hat, and adaptive_mask must have the same number of voxels"
+            "echowise_pes, t2s_hat, and adaptive_mask must have the same number of voxels"
         )
     if echowise_pes.shape[1] != len(tes):
         raise ValueError("echowise_pes and tes must have the same number of echoes")
@@ -1568,13 +1547,11 @@ def compute_te_variance_permutation(
         spatial_weights = np.ones((n_voxels, n_comps))
 
     # Handle voxel+volume-wise estimates by averaging over volumes
-    if s0_hat.ndim == 2:
-        s0_hat = np.mean(s0_hat, axis=1)
     if t2s_hat.ndim == 2:
         t2s_hat = np.mean(t2s_hat, axis=1)
 
-    # Identify valid voxels (positive S0 and T2* within realistic bounds)
-    valid_voxel = (adaptive_mask >= 3) & (s0_hat > 0) & (t2s_hat >= t2s_min) & (t2s_hat <= t2s_max)
+    # Identify valid voxels (T2* within realistic bounds)
+    valid_voxel = (adaptive_mask >= 3) & (t2s_hat >= t2s_min) & (t2s_hat <= t2s_max)
 
     # Precompute the component-INDEPENDENT quantities once per echo-count
     # stratum: the basis functions and their norms, plus the voxel indices.
@@ -1587,17 +1564,12 @@ def compute_te_variance_permutation(
         vox_idx = np.where(mask_ne)[0]
 
         tes_v = tes[:n_e]
-        s0_v = s0_hat[vox_idx]
         t2s_v = t2s_hat[vox_idx]
 
-        # Basis functions: φ_S0 and φ_T2* (n_vox_ne, n_e)
+        # Basis functions: φ_S0 and φ_T2* (n_vox_ne, n_e). S0 is omitted from
+        # φ_T2* because it only rescales the regressor, which does not change the fit.
         phi_s0 = np.exp(-tes_v[None, :] / t2s_v[:, None])
-        phi_t2 = (
-            s0_v[:, None]
-            * np.exp(-tes_v[None, :] / t2s_v[:, None])
-            * tes_v[None, :]
-            / (t2s_v[:, None] ** 2)
-        )
+        phi_t2 = phi_s0 * tes_v[None, :] / (t2s_v[:, None] ** 2)
 
         static[n_e] = {
             "n_e": n_e,

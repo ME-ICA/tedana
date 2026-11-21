@@ -55,7 +55,6 @@ def tedpca(
     data_optcom,
     mask,
     t2smap,
-    s0map,
     adaptive_mask,
     io_generator,
     tes,
@@ -76,6 +75,8 @@ def tedpca(
     mask : (Mb,) array_like
         Boolean mask array. This is more restrictive than the base mask (M), so
         additional masking and unmasking will take place within the function.
+    t2smap : (Mb,) array_like
+        T2* map, in seconds. It is masked with ``mask`` within the function.
     adaptive_mask : (Mb,) array_like
         Array where each value indicates the number of echoes with good signal
         for that voxel. This mask may be thresholded; for example, with values
@@ -369,8 +370,7 @@ def tedpca(
         data_cat=data_cat[mask, ...],
         data_optcom=data_optcom[mask, :],
         mixing=comp_ts,
-        t2smap=t2smap,  # already masked
-        s0map=s0map,  # already masked
+        t2smap=t2smap[mask],
         adaptive_mask=adaptive_mask[mask],
         mask_img=masking.unmask(mask, io_generator.mask),
         tes=tes,
