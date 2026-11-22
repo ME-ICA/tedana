@@ -43,9 +43,14 @@ class Condition:
     echo_corr: float = 0.0  # correlation of noise across echoes
     temporal_ar: float = 0.0  # AR(1) coefficient of the noise
     tissue: bool = False  # T2* map has tissue classes (e.g., gray matter, white matter, CSF)
-    q2_profile: str = "independent"  # "independent", "shared_tissue", or "local"
+    # "independent", "shared_tissue", "local", or "boundary". "boundary" mixes
+    # profiles from the local map and from the control map (tissue-aware if
+    # ``tissue``) so that each component's true Q2 gain is exactly 0.
+    q2_profile: str = "independent"
     q1_null: bool = True  # if True, each component's true S0-vs-T2* contrast is exactly 0
     snr: float = 1.0
+    # Echo times in seconds; if None, the first ``n_echos`` of ``TES`` (PAFIN's).
+    tes: tuple = None
 
 
 def smooth_field(rng, shape, sigma):
@@ -95,6 +100,18 @@ def true_contrast(betas, phi_s0, phi_t2):
     return np.sum(weights * (f_s0 - f_t2))
 
 
+def true_gain(betas, p_local, p_control):
+    """Return the weighted Q2 gain Delta for noiseless betas (n_voxels, n_echos).
+
+    ``p_local`` and ``p_control`` are the full-model projections (V, E, E) of the
+    local and control T2* maps.
+    """
+    weights = betas.mean(axis=1) ** 2
+    ssr_local = np.einsum("ve,vef,vf->v", betas, p_local, betas)
+    ssr_control = np.einsum("ve,vef,vf->v", betas, p_control, betas)
+    return np.sum(weights * (ssr_local - ssr_control))
+
+
 def simulate(cond, rng):
     """Simulate one dataset.
 
@@ -105,13 +122,25 @@ def simulate(cond, rng):
         ``t2s_map`` (V,), ``mask`` (X, Y, Z) bool, ``tes`` (E,), and
         ``d_true`` (C,) true contrasts.
     """
-    tes = TES[: cond.n_echos]
+    tes = TES[: cond.n_echos] if cond.tes is None else np.asarray(cond.tes, dtype=float)
+    if len(tes) != cond.n_echos:
+        raise ValueError(f"{cond.name}: {len(tes)} echo times for n_echos={cond.n_echos}.")
+
     mask = make_mask(cond.shape)
     n_vox = int(mask.sum())
     t2s_map, labels = make_t2s_map(rng, cond.shape, mask, cond.tissue)
 
     # T2* field that generates the echo profiles.
-    if cond.q2_profile == "local":
+    if cond.q2_profile == "boundary":
+        if cond.q1_null:
+            raise ValueError("q2_profile='boundary' requires q1_null=False.")
+
+        t2s_control = control_map(t2s_map, mask, labels[mask] if cond.tissue else None)
+        phi_s0_c, phi_t2_c = bases(t2s_control, tes)
+        p_local = projection_ops(*bases(t2s_map, tes))["full"]
+        p_control = projection_ops(phi_s0_c, phi_t2_c)["full"]
+        t2s_profile = t2s_map
+    elif cond.q2_profile == "local":
         t2s_profile = t2s_map
     elif cond.q2_profile == "shared_tissue":
         t2s_profile, _ = make_t2s_map(rng, cond.shape, mask, True, tissue_labels=labels)
@@ -148,8 +177,20 @@ def simulate(cond, rng):
         else:
             raise RuntimeError("Could not draw a component with an exact Q1 null.")
 
-        betas[:, :, i_comp] = amp_s0[:, None] * phi_s0 + scale * amp_t2[:, None] * phi_t2
-        d_true[i_comp] = contrast(scale)
+        b = amp_s0[:, None] * phi_s0 + scale * amp_t2[:, None] * phi_t2
+        if cond.q2_profile == "boundary":
+            # b lies in the local map's span (gain >= 0) and b_c in the control map's
+            # (gain <= 0), so some mixture of the two has a gain of exactly 0.
+            b_c = amp_s0[:, None] * phi_s0_c + scale * amp_t2[:, None] * phi_t2_c
+
+            def gain(frac, b=b, b_c=b_c):
+                return true_gain((1 - frac) * b + frac * b_c, p_local, p_control)
+
+            frac = optimize.brentq(gain, 0.0, 1.0)
+            b = (1 - frac) * b + frac * b_c
+
+        betas[:, :, i_comp] = b
+        d_true[i_comp] = true_contrast(b, phi_s0_map, phi_t2_map)
 
     # Component time courses: smooth, standardized, mildly correlated with each other.
     mixing = np.stack(
@@ -483,13 +524,17 @@ def ar_grid(order):
     return grid[stationary]
 
 
-def fit_ar_projected(resid, mixing, order):
+def fit_ar_projected(resid, mixing, order, pool=False):
     """Fit AR(``order``) noise models that account for projecting out the mixing matrix.
 
     For every voxel-echo series, choose the AR coefficients whose implied residual
     autocorrelations (noise autocovariances passed through ``residual_lag_operator``)
     best match the residuals' observed autocorrelations at lags 1..order. The noise
     variance then follows from the lag-0 match.
+
+    With ``pool=True``, the residual autocorrelations are averaged over voxels
+    within each echo before matching, so every voxel of an echo gets the same AR
+    coefficients. The noise variance is still estimated per series.
 
     Returns
     -------
@@ -511,7 +556,11 @@ def fit_ar_projected(resid, mixing, order):
         [np.sum(resid[..., : n_t - k] * resid[..., k:], axis=2) / n_t for k in range(order + 1)],
         axis=-1,
     )
-    obs_ratio = (c[..., 1:] / c[..., :1]).reshape(-1, order)
+    obs_ratio = c[..., 1:] / c[..., :1]
+    if pool:
+        obs_ratio = np.broadcast_to(obs_ratio.mean(axis=0, keepdims=True), obs_ratio.shape)
+
+    obs_ratio = obs_ratio.reshape(-1, order)
     best = np.empty(len(obs_ratio), dtype=int)
     for start in range(0, len(obs_ratio), 500):
         chunk = obs_ratio[start : start + 500]
@@ -537,6 +586,9 @@ def segment_bootstrap(
     circular,
     resample="block",
     ar_order=2,
+    leverage_adjust=True,
+    ar_pool=False,
+    studentized=False,
 ):
     """Residual bootstrap of every estimand for one time segment.
 
@@ -560,20 +612,31 @@ def segment_bootstrap(
     ``resample="sieve_pc"`` is the same, but with projection-corrected AR fits
     (``fit_ar_projected``). The innovations are rescaled to the fitted noise
     innovation variance, so each draw is full (unprojected) AR noise, and the refit
-    on the mixing matrix projects it just as the real noise was projected.
+    on the mixing matrix projects it just as the real noise was projected. With
+    ``leverage_adjust`` (the default), the residuals are divided by
+    ``sqrt(1 - h_t)`` (HC2) before the innovations are formed. Without it, the
+    residuals at high-leverage time points, which also carry the largest design
+    weights, are too small, and the SE is too small by roughly C / (2T).
     """
     n_t, n_c = mixing.shape
     betas, fitted, resid, design = fit_full_model(data, mixing)
 
     if resample == "sieve_pc":
-        phi, gamma0, sigma2 = fit_ar_projected(resid, mixing, ar_order)
-        innov = resid.copy()
+        phi, gamma0, sigma2 = fit_ar_projected(resid, mixing, ar_order, pool=ar_pool)
+        resid_adj = resid
+        if leverage_adjust:
+            leverage = np.einsum("tc,tc->t", mixing, design)
+            resid_adj = resid / np.sqrt(1 - leverage)[None, None, :]
+
+        innov = resid_adj.copy()
         for k in range(1, ar_order + 1):
-            innov[..., ar_order:] -= phi[..., k - 1 : k] * resid[..., ar_order - k : n_t - k]
+            innov[..., ar_order:] -= phi[..., k - 1 : k] * resid_adj[..., ar_order - k : n_t - k]
 
         innov_var = np.mean(innov[..., ar_order:] ** 2, axis=2)
         innov *= np.sqrt(sigma2 / innov_var)[..., None]
-        start = resid[..., :ar_order] * np.sqrt(gamma0 / np.mean(resid**2, axis=2))[..., None]
+        start = (
+            resid_adj[..., :ar_order] * np.sqrt(gamma0 / np.mean(resid_adj**2, axis=2))[..., None]
+        )
         resid_boot = resid
     elif resample in ("wild", "sieve"):
         leverage = np.einsum("tc,tc->t", mixing, design)  # diag of M (M'M)^-1 M'
@@ -615,7 +678,51 @@ def segment_bootstrap(
             draws[key].append(val)
 
     draws = {key: np.concatenate(val) for key, val in draws.items()}
-    return obs, draws, analytic_bias(resid, design, weights, ops)
+    quad_ops = {"d": ops["s0"] - ops["t2"]}
+    for name, o in ops_controls.items():
+        quad_ops[f"delta_{name}"] = ops["full"] - o["full"]
+
+    stud = studentize(betas, noise_betas, weights, quad_ops, draws) if studentized else {}
+    return obs, draws, analytic_bias(resid, design, weights, ops), stud
+
+
+T_LEVELS = np.array([0.005, 0.01, 0.025, 0.05, 0.95, 0.975, 0.99, 0.995])
+
+
+def studentize(betas, noise_betas, weights, quad_ops, draws):
+    """Studentized (bootstrap-t) pivots for quadratic estimands, without an inner bootstrap.
+
+    Each estimand is ``q(beta) = sum_v w_v beta_v' P_v beta_v`` per component. For
+    noise ``eta`` that is symmetric (``eta`` and ``-eta`` equally likely, as with
+    sign-flipped draws), ``Var q(beta + eta) = 4 Var L(beta, eta) + Var q(eta)``, with
+    the bilinear term ``L(beta, eta) = sum_v w_v beta_v' P_v eta_v``. Both variances
+    are taken over the bootstrap noise draws, so the SE that the observed betas would
+    get, and the SE each draw would get from its own betas, need no inner resampling.
+
+    Returns
+    -------
+    dict
+        Per estimand: ``se`` (C,), the SE at the observed betas, and ``t_q``
+        (len(T_LEVELS), C), quantiles of the bootstrap pivots
+        ``t*_b = (q*_b - mean(q*)) / SE(beta*_b)``.
+    """
+    out = {}
+    w = weights[None, :, None, :]  # 1, V, 1, C
+    for key, proj in quad_ops.items():
+        p_beta = w[0] * np.einsum("vef,vfc->vec", proj, betas)  # V, E, C
+        p_eta = w * np.einsum("vef,bvfc->bvec", proj, noise_betas)  # B, V, E, C
+        l_obs = np.einsum("vec,bvec->bc", p_beta, noise_betas)  # L(beta_hat, eta_b)
+        # cross[c, b, s] = sum_v w (P eta_b)' eta_s, so L(beta*_b, eta_s) = l_obs[s] + cross[b, s].
+        cross = np.einsum("bvec,svec->cbs", p_eta, noise_betas, optimize=True)
+        q_noise = np.einsum("bvec,bvec->bc", p_eta, noise_betas)
+        var_q = q_noise.var(axis=0, ddof=1)
+        se_obs = np.sqrt(4 * l_obs.var(axis=0, ddof=1) + var_q)
+        l_star = l_obs.T[:, None, :] + cross  # C, B, S
+        se_star = np.sqrt(4 * l_star.var(axis=2, ddof=1).T + var_q)  # B, C
+        t_star = (draws[key] - draws[key].mean(axis=0)) / se_star
+        out[key] = {"se": se_obs, "t_q": np.quantile(t_star, T_LEVELS, axis=0)}
+
+    return out
 
 
 def bootstrap_tests(
@@ -631,8 +738,11 @@ def bootstrap_tests(
     weight_mode="data",
     weights=None,
     circular=False,
-    resample="block",
+    resample="sieve_pc",
     ar_order=2,
+    leverage_adjust=True,
+    ar_pool=False,
+    studentized=False,
 ):
     """Conditional residual bootstrap for the Q1 and Q2 estimands.
 
@@ -664,7 +774,16 @@ def bootstrap_tests(
         signs shared within blocks of time points, or an AR-sieve wild bootstrap
         (plain, or with projection-corrected AR fits; see ``segment_bootstrap``).
     ar_order : int
-        AR order for ``resample="sieve"``.
+        AR order for ``resample="sieve"`` and ``"sieve_pc"``.
+    leverage_adjust : bool
+        HC2 leverage adjustment of the residuals for ``resample="sieve_pc"``
+        (see ``segment_bootstrap``).
+    ar_pool : bool
+        Pool the AR coefficients over voxels within each echo for
+        ``resample="sieve_pc"`` (see ``fit_ar_projected``).
+    studentized : bool
+        Also return studentized (bootstrap-t) SEs and pivot quantiles,
+        ``<estimand>_se_t`` and ``<estimand>_t_q`` (see ``studentize``).
 
     Returns
     -------
@@ -719,6 +838,9 @@ def bootstrap_tests(
                 circular,
                 resample,
                 ar_order,
+                leverage_adjust,
+                ar_pool,
+                studentized,
             )
         )
 
@@ -736,6 +858,12 @@ def bootstrap_tests(
 
         out[key] = obs[key] - bias[key]
         out[f"{key}_se"] = draws[key].std(axis=0, ddof=1)
+
+    # Studentized pivots are only defined for a single segment.
+    if len(results) == 1:
+        for key, val in results[0][3].items():
+            out[f"{key}_se_t"] = val["se"]
+            out[f"{key}_t_q"] = val["t_q"]
 
     lo, hi = np.percentile(draws["d"], [2.5, 97.5], axis=0)
     out["d_lo"], out["d_hi"] = 2 * obs["d"] - hi, 2 * obs["d"] - lo

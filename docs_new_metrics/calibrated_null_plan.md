@@ -553,3 +553,295 @@ about 1.2 s per component set, a 1,000-component run (100 datasets of 10
 components) takes about 2 minutes per condition for the bootstrap. The
 current `compute_te_variance_permutation` and the surrogate test, which the
 harness also runs, will add to that.
+
+### Run 2 (2026-11-21): projection-corrected AR(2) sieve
+
+`run_calibration.py --n-datasets 100 --seed 2 --resample sieve_pc --ar-order 2`:
+10 conditions (Run 1's 9 plus smooth+echo+AR0.7), 1,000 components each, 199
+draws, whole-run (data) weights. Each condition took 3–5 minutes. Rates have
+95% Clopper–Pearson intervals of about ±0.015 near 0.95 and ±0.015 near 0.06.
+Those intervals are somewhat too narrow, because components in a dataset share
+a T2* map and noise.
+
+**Q1 (S0 vs. T2*)**
+
+| Condition | SD(z) | Coverage | Reject D = 0, α = .05 | α = .01 | Current `p_s0_gt_t2` ≤ .05 |
+|---|---|---|---|---|---|
+| white | 1.045 | 0.948 | 0.053 | 0.016 | 0.000 |
+| smooth | 1.067 | 0.934 | 0.070 | 0.018 | 0.003 |
+| smooth+echo | 1.048 | 0.934 | 0.073 | 0.022 | 0.007 |
+| smooth+echo+AR0.4 | 1.006 | 0.940 | 0.060 | 0.012 | 0.016 |
+| smooth+echo+AR0.7 | 1.013 | 0.945 | 0.058 | 0.014 | 0.039 |
+| 3 echoes | 1.044 | 0.944 | 0.063 | 0.018 | 0.046 |
+| short scan (T = 100) | 1.099 | 0.926 | 0.080 | 0.027 | 0.033 |
+| tissue confound | 1.011 | 0.956 | 0.054 | 0.011 | 0.015 |
+| power | 1.029 | 0.945 | **0.948** | 0.931 | 0.266 |
+| power, tissue map | 1.005 | 0.950 | **0.941** | 0.926 | 0.256 |
+
+The basic bootstrap interval covered 0.913–0.943, slightly worse than the
+normal interval in every condition. The analytic same-time correction
+covered 0.927–0.956. The Shapley T2* fraction was defined for every component,
+with coverage 0.921–0.956.
+
+**Q2 (local T2* vs. smoothed control map)**
+
+| Condition | SD(z) | Coverage | FP, α = .05 (n) | Power, α = .05 (n) | Current `p_t2` ≤ .05 | Fourier surrogate ≤ .05 |
+|---|---|---|---|---|---|---|
+| white | 1.061 | 0.941 | 0.000 (808) | 0.880 (192) | 0.322 | 0.107 |
+| smooth | 1.007 | 0.946 | 0.001 (807) | 0.756 (193) | 0.347 | 0.107 |
+| smooth+echo | 1.003 | 0.959 | 0.005 (816) | 0.614 (184) | 0.319 | 0.092 |
+| smooth+echo+AR0.4 | 0.979 | 0.962 | 0.005 (803) | 0.467 (197) | 0.339 | 0.102 |
+| smooth+echo+AR0.7 | 1.021 | 0.933 | 0.003 (792) | 0.481 (208) | 0.336 | 0.099 |
+| 3 echoes | 1.036 | 0.938 | 0.009 (786) | 0.360 (214) | 0.316 | 0.106 |
+| short scan (T = 100) | 1.026 | 0.941 | 0.005 (800) | 0.495 (200) | 0.315 | 0.099 |
+| tissue confound, smooth control | 1.021 | 0.949 | 0.009 (466) | 0.809 (534) | 0.725 | 0.543 |
+| tissue confound, tissue control | 1.011 | 0.952 | 0.000 (811) | 0.619 (189) | | |
+| power | 1.001 | 0.949 | | 0.715 (1000) | 0.970 | 0.926 |
+| power, tissue map, smooth control | 1.018 | 0.938 | | 0.892 (1000) | 0.996 | 0.987 |
+| power, tissue map, tissue control | 1.022 | 0.943 | | 0.749 (1000) | | |
+
+Without tissue classes, the smooth and tissue control maps are the same, so
+their rows match.
+
+What this shows:
+
+- **Autocorrelation is no longer the problem.** The two AR conditions are now
+  among the best calibrated (Q1 SD(z) 1.006 and 1.013, rejection 5.8–6.0%).
+  In Run 1, with moving blocks, they were the worst.
+- **Q1 is close to nominal but slightly liberal.** Rejection of D = 0 at
+  α = 0.05 is 5.3–8.0% (Run 1: 6–11%), and 1.1–2.7% at α = 0.01. The remaining
+  excess is largest for the short scan (SD(z) 1.10) and the smooth conditions
+  (1.05–1.07), not under autocorrelation. Likely sources are the small extra
+  variance from data-derived weights and the normal approximation for a
+  quadratic statistic with T = 100. A bootstrap-t interval or a small-sample
+  inflation of the SE would address it.
+- **Q1 power is 94–95%, against 26–27% for the current `p_s0_gt_t2`.**
+- **Q2 is calibrated where it can be checked** (SD(z) 0.98–1.06, coverage
+  0.933–0.962). The false-positive rates (0–0.9%) are far below α only
+  because most null components have Δ well below zero. A boundary null, with
+  Δ = 0 exactly, is still needed to show the test is sharp.
+- **The tissue control map does its job.** Under the tissue confound, the
+  smooth control makes 53% of components truly positive, because the
+  tissue contrast in the echo profiles counts as structure the smooth map
+  lacks, and the test finds 81% of them. Against the tissue control, 81% of
+  components are null and none of those is rejected. The current `p_t2`
+  rejects 73% and the Fourier surrogate 54%, so neither can tell tissue
+  contrast from local T2* structure.
+- **The current Q2 p-values remain badly miscalibrated.** `p_t2` rejects
+  32–35% and `p_s0` 39–43% in conditions with no local effect.
+
+**Next steps for the harness:**
+
+- Add the Q2 boundary null.
+- Tighten Q1 for short scans: try a studentized (bootstrap-t) interval, or
+  inflate the SE by its small-sample shortfall measured in a parametric
+  simulation from the fitted noise model.
+- Add the DIVA and motor-task TE schedules as conditions.
+- Then move to the real-data residual null on DIVA, PAFIN, and the motor task.
+
+### Q2 boundary null (2026-11-21)
+
+`sim.Condition(q2_profile="boundary")` makes every component's true Q2 gain
+exactly zero. For each component, it builds two echo profiles from the same
+amplitudes: one from the local T2* map, whose gain is ≥ 0, and one from the
+control map, whose gain is ≤ 0. The control map is the tissue-aware one when
+`tissue=True`. `brentq` then finds the mixture of the two at which the
+weighted gain (with true-beta weights) is 0. The Q1 contrast is not held at
+zero in these conditions. A check found the true gain to be zero to within
+4 × 10⁻¹⁵ of the full-model SSR, and to 4 decimals with data-derived weights.
+
+At this boundary, the one-sided rejection rate over all components is the
+test's size. Run with `--n-datasets 100 --seed 4` (1,000 components per
+condition) and the projection-corrected AR(2) sieve; each condition took
+4–6 minutes.
+
+| Condition (control) | SD(z) | Coverage | Size, α = .05 | Size, α = .01 | Current `p_t2` ≤ .05 | Fourier surrogate ≤ .05 |
+|---|---|---|---|---|---|---|
+| boundary (smooth) | 1.019 | 0.946 | 0.058 [0.044, 0.074] | 0.015 | 0.922 | 0.737 |
+| boundary, AR 0.4 (smooth) | 1.034 | 0.941 | 0.056 [0.043, 0.072] | 0.010 | 0.911 | 0.697 |
+| boundary, T = 100 (smooth) | 1.026 | 0.940 | 0.065 [0.051, 0.082] | 0.015 | 0.867 | 0.662 |
+| boundary, tissue map (tissue) | 1.002 | 0.954 | 0.048 [0.036, 0.063] | 0.008 | 0.993 | 0.966 |
+| boundary, tissue map (smooth) | 1.017 | 0.946 | 0.723 | 0.625 | | |
+
+What this shows:
+
+- **The Q2 test is close to its nominal size at the boundary.** It rejects
+  4.8–6.5% at α = 0.05 and 0.8–1.5% at α = 0.01. As for Q1, the short scan
+  is the most liberal.
+- **The tissue-aware control works as intended.** When the local map adds
+  nothing beyond tissue structure, the test against the tissue control
+  rejects 4.8%. The test against the smooth control rejects 72%, which is
+  correct for that question, since the tissue contrast is real structure the
+  smooth map lacks. Which control to use is a choice about what counts as
+  "local".
+- **The current p-values cannot be used at the boundary.** `p_t2` rejects
+  87–99% and the Fourier surrogate 66–97%, even though the local map explains
+  the echo profiles no better than the control map.
+
+**Next steps for the harness:**
+
+- Tighten both tests for short scans (Q1 rejects 8.0% and Q2 6.5% at T = 100):
+  try a studentized (bootstrap-t) interval, or a small-sample SE inflation.
+- Add the DIVA and motor-task TE schedules as conditions.
+- Then move to the real-data residual null on DIVA, PAFIN, and the motor task.
+
+### Short scans: leverage adjustment and studentized test (2026-11-21)
+
+At T = 100, Q1 rejects a true null 8.0% of the time (Run 2) and Q2 6.5% (the
+boundary null), both at α = 0.05. Three diagnostics and two attempted fixes:
+
+1. **Not the data-derived weights.** Across 80 datasets at T = 100, SD(z) was
+   the same with oracle (true-beta) and data-derived weights: Q1 1.08 vs. 1.07,
+   Q2 1.07 vs. 1.08. The skew of z was small (−0.06 to +0.31).
+2. **Not a leverage (HC0-type) effect.** `sieve_pc` now divides the residuals
+   by `sqrt(1 − h_t)` before forming innovations (`leverage_adjust=True`, the
+   default). On the same data, this changed true SD / mean SE by only
+   0.005–0.02 (T = 100: 0.978 → 0.974 for Q1, 1.040 → 1.033 for Q2), and SD(z)
+   across datasets by 0.01–0.02.
+3. **The mean SE is about right; the SE varies with the error.** On 4 fixed
+   datasets × 120 noise draws at T = 100 (oracle weights), true SD / mean SE
+   was 1.02 (Q1) and 0.99 (Q2). However, the SE varied by 14–15% between noise
+   draws, and corr(error, SE) was −0.15 (Q1) and −0.21 (Q2). That makes z
+   heavier-tailed than normal, roughly like a t-distribution with 25 degrees
+   of freedom, which predicts about 6% rejection at 1.96 (observed 6.3–6.7%).
+   The earlier single-dataset ratio of 1.07 was dataset-to-dataset variation;
+   a second dataset gave 0.98.
+
+**Studentized (bootstrap-t) test.** `sim.studentize` computes each draw's
+own SE without an inner bootstrap. For sign-symmetric noise,
+`Var q(β + η) = 4 Var L(β, η) + Var q(η)`, with L the bilinear term, and both
+variances are taken over the existing draws. The pivots are
+`t*_b = (q*_b − mean q*) / SE(β*_b)`, and the test uses their quantiles in
+place of ±1.96. At the observed betas, this SE matched the plain bootstrap SE
+to within about 1%. It adds about 2 minutes per 1,000-component condition.
+
+Results (1,000 components per condition, `--seed 5`), rejection at α = 0.05,
+normal vs. studentized:
+
+| Condition | Q1 SD(z) | Q1 reject D = 0 | Q2 SD(z) | Q2 size (boundary) |
+|---|---|---|---|---|
+| smooth | 0.970 | 0.054 → 0.060 | 1.053 | |
+| smooth+echo | 1.013 | 0.053 → 0.062 | 1.004 | |
+| short scan (T = 100) | 1.108 | 0.097 → 0.102 | 1.065 | |
+| Q2 boundary | (Q1 not null) | | 1.043 | 0.050 → 0.055 |
+| Q2 boundary, T = 100 | (Q1 not null) | | 1.013 | 0.059 → 0.066 |
+
+**The studentized test does not help, and it is slightly worse everywhere.**
+The bootstrap pivots are close to normal, so the bootstrap does not reproduce
+the extra SE variability seen across noise draws. Whatever drives that
+variability is held fixed inside the bootstrap. The most likely candidate is
+the per-series noise model: each voxel-echo series gets its own AR(2)
+coefficients and variance, estimated from only 100 time points, and every
+draw reuses them.
+
+This run's short-scan Q1 rejection (9.7%, normal) is also higher than Run 2's
+8.0%. The two runs used different seeds, and this one had the leverage
+adjustment on. The difference is within about two Monte Carlo SEs.
+
+**Next steps:**
+
+- Test whether the per-series AR estimation is the source: pool the AR
+  coefficients (and the shape of the innovation variance) across voxels,
+  either globally per echo or within spatial neighborhoods, and rerun the
+  short-scan conditions.
+- If pooling fixes it, use neighborhood pooling for real data, where the
+  noise autocorrelation varies smoothly in space.
+- Drop `studentize` from the default path if it doesn't earn its cost.
+
+### Pooled AR coefficients (2026-11-22)
+
+`fit_ar_projected(..., pool=True)` (`ar_pool=True` in `bootstrap_tests`,
+`--ar-pool` in the runner) averages the residual autocorrelations over voxels
+within each echo before matching, so every voxel of an echo shares one set of
+AR coefficients. The noise variance is still estimated per series. At T = 100,
+both fits recover the mean coefficient (0.01, 0.39, and 0.68 for true ρ = 0,
+0.4, and 0.7), and pooling cuts the spread of the fitted coefficient across
+series from about 0.10 to about 0.02.
+
+The studentized test is now opt-in (`studentized=True`, `--studentized`).
+
+Paired run: the same seed (`--seed 6`), so the datasets and bootstrap signs
+match; 1,000 components per condition; rejection at α = 0.05.
+
+| Condition | Q1 SD(z), per-series → pooled | Q1 reject D = 0 | Q2 SD(z) | Q2 size (boundary) |
+|---|---|---|---|---|
+| smooth | 1.055 → 1.049 | 0.065 → 0.063 | 1.047 → 1.047 | |
+| smooth+echo+AR0.4 | 1.046 → 1.043 | 0.065 → 0.063 | 1.036 → 1.033 | |
+| short scan (T = 100) | 1.017 → 1.001 | 0.068 → 0.060 | 0.989 → 0.982 | |
+| Q2 boundary, T = 100 | (Q1 not null) | | 1.056 → 1.047 | 0.060 → 0.062 |
+
+What this shows:
+
+- **Per-series AR estimation is at most a small part of the excess.** Pooling
+  lowered Q1 rejection at T = 100 from 6.8% to 6.0% and changed everything
+  else by 0.3 points or less.
+- **The short-scan excess varies a lot between seeds.** At T = 100, Q1
+  rejection was 8.0% (Run 2, seed 2), 9.7% (seed 5), and 6.8% here (seed 6).
+  With 1,000 components the nominal 95% interval is about ±1.6 points, but
+  the 10 components of a dataset share a T2* map and noise, so the effective
+  sample is closer to 100 datasets and the real Monte Carlo error is larger.
+  Pooled over the three seeds, T = 100 rejects about 8%, and T = 200 about
+  5.5–7%.
+- **A remaining candidate is the per-series noise variance.** It is
+  estimated from only T − C degrees of freedom per series (CV about 15% at
+  T = 100), the bootstrap holds it fixed, and the weights are concentrated on
+  few voxels (component amplitudes are log-normal), so those errors don't
+  average out. That would explain an SE that varies about 14% between noise
+  draws, as measured. Two ways to address it: smooth the variance estimates
+  spatially, or keep them and replace ±1.96 with t quantiles using a
+  Satterthwaite effective df computed from each voxel's share of the
+  variance.
+
+### DIVA and motor-task echo schedules (2026-11-22)
+
+The short-scan excess is accepted for now (about 8% Q1 rejection at
+α = 0.05 for T = 100; see above).
+
+`sim.Condition` now takes `tes` (seconds). When it isn't set, the condition
+uses the first `n_echos` of `sim.TES`, PAFIN's schedule. `run_calibration.py`
+adds three conditions per real-data schedule, all with the noisy settings
+(smooth noise that grows with TE and is correlated across echoes) and AR 0.4:
+
+- **DIVA:** 4 echoes at 11.8, 28.0, 44.3, and 60.5 ms; 300 volumes.
+- **Motor task:** 5 echoes at 10.8, 28.0, 45.3, 62.5, and 79.7 ms; 210 volumes.
+
+Run with `--n-datasets 100 --seed 7` (1,000 components per condition), using
+the projection-corrected AR(2) sieve with per-series fits. Each condition took
+2–3 minutes.
+
+**Q1 (S0 vs. T2\*)**, α = 0.05:
+
+| Condition | SD(z) | Coverage | Proposed: reject D = 0 | Current `p_s0_gt_t2` ≤ .05 |
+|---|---|---|---|---|
+| DIVA, null | 1.016 | 0.950 | 0.051 | 0.042 |
+| motor, null | 1.033 | 0.944 | 0.064 | 0.030 |
+| DIVA, Q1 not null (boundary / power) | 1.027 / 1.026 | 0.949 / 0.937 | 0.922 / 0.914 | 0.264 / 0.253 |
+| motor, Q1 not null (boundary / power) | 1.013 / 1.051 | 0.946 / 0.940 | 0.936 / 0.930 | 0.254 / 0.272 |
+
+**Q2 (local T2\* vs. smoothed control map)**, α = 0.05:
+
+| Condition | SD(z) | Coverage | Proposed | Current `p_t2` ≤ .05 | Fourier surrogate ≤ .05 |
+|---|---|---|---|---|---|
+| DIVA, null | 1.026 | 0.952 | FP 0.005 (n = 796) | 0.339 | 0.094 |
+| DIVA, boundary | 1.013 | 0.946 | size 0.053 | 0.801 | 0.553 |
+| DIVA, power | 1.014 | 0.952 | power 0.403 | 0.899 | 0.776 |
+| motor, null | 0.990 | 0.949 | FP 0.003 (n = 800) | 0.340 | 0.101 |
+| motor, boundary | 1.017 | 0.939 | size 0.056 | 0.836 | 0.626 |
+| motor, power | 1.024 | 0.941 | power 0.484 | 0.925 | 0.835 |
+
+At α = 0.01 the boundary size was 0.010 (DIVA) and 0.011 (motor).
+
+What this shows:
+
+- **Both tests stay calibrated with the real-data schedules.** Q1 rejects a
+  true null 5.1% (DIVA) and 6.4% (motor) of the time, and Q2's size at the
+  boundary is 5.3% and 5.6%. SD(z) is 0.99–1.05 throughout.
+- **Q1 power is 91–94%** against 25–27% for the current `p_s0_gt_t2`.
+- **Q2 power is lower with DIVA's schedule** (40% vs. 48% for the motor task
+  at the same noise). DIVA has 4 echoes up to 60.5 ms, and the motor task 5
+  up to 79.7 ms. A shorter TE range leaves less leverage to tell local from
+  smoothed T2* apart, as with 3 echoes in Run 2.
+- **The current Q2 p-values remain unusable.** At the boundary, `p_t2`
+  rejects 80–84% and the Fourier surrogate 55–63%.
+
+**Next step:** the real-data residual null on DIVA, PAFIN, and the motor task.
