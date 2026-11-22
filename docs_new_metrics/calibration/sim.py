@@ -1,0 +1,784 @@
+"""Simulated multi-echo data and candidate tests for null calibration.
+
+This module backs ``run_calibration.py``. It simulates multi-echo data in the time
+domain with known component echo profiles, then evaluates:
+
+- Q1: is a component's echo profile more S0-like or more T2*-like? The estimand is
+  the weighted contrast D = sum_v w_v (SSR_S0,v - SSR_T2*,v) of single-basis
+  explained sums of squares, plus the Shapley (LMG) T2* share of the full model's
+  explained sum of squares.
+- Q2: does the local T2* map explain the echo profiles better than a control map
+  that keeps only broad spatial and tissue structure? The estimand is the weighted
+  gain Delta = sum_v w_v (SSR_full(local) - SSR_full(control)).
+
+All proposed tests are *conditional*: the mixing matrix, the spatial weights, and the
+T2* map are held fixed. Bias and standard errors come from one moving-block bootstrap
+of the full-model residuals over time, which keeps the residuals' spatial, echo, and
+temporal correlation. The bootstrap also evaluates two baselines: the analytic
+same-time bias correction, and (for Q2) surrogate T2* maps.
+
+See ``docs_new_metrics/calibrated_null_plan.md`` for the reasoning.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy import optimize
+from scipy.ndimage import gaussian_filter
+
+TES = np.array([0.0142, 0.03893, 0.06366, 0.08839, 0.11312])
+
+
+@dataclass
+class Condition:
+    """One simulation condition."""
+
+    name: str
+    shape: tuple = (16, 16, 10)
+    n_echos: int = 5
+    n_vols: int = 200
+    n_comps: int = 10
+    spatial_sigma: float = 0.0  # smoothing of the noise, in voxels
+    echo_sd_growth: float = 0.0  # noise SD at the last echo is (1 + growth) x the first
+    echo_corr: float = 0.0  # correlation of noise across echoes
+    temporal_ar: float = 0.0  # AR(1) coefficient of the noise
+    tissue: bool = False  # T2* map has tissue classes (e.g., gray matter, white matter, CSF)
+    q2_profile: str = "independent"  # "independent", "shared_tissue", or "local"
+    q1_null: bool = True  # if True, each component's true S0-vs-T2* contrast is exactly 0
+    snr: float = 1.0
+
+
+def smooth_field(rng, shape, sigma):
+    """Return a zero-mean, unit-variance Gaussian random field."""
+    field = rng.standard_normal(shape)
+    if sigma > 0:
+        field = gaussian_filter(field, sigma)
+
+    return (field - field.mean()) / field.std()
+
+
+def make_mask(shape):
+    """Return an ellipsoidal brain-like mask."""
+    grid = np.indices(shape).astype(float)
+    center = (np.array(shape) - 1) / 2
+    radius = np.array(shape) / 2.2
+    dist = sum(((grid[i] - center[i]) / radius[i]) ** 2 for i in range(3))
+    return dist <= 1
+
+
+def make_t2s_map(rng, shape, mask, tissue, tissue_labels=None):
+    """Return a T2* map in seconds, with optional tissue classes."""
+    base = 0.045 + 0.008 * smooth_field(rng, shape, 2.0)
+    if tissue:
+        if tissue_labels is None:
+            tissue_labels = np.digitize(smooth_field(rng, shape, 3.0), [-0.6, 0.9])
+
+        base = base + np.array([0.0, -0.008, 0.035])[tissue_labels]
+
+    return np.clip(base, 0.015, 0.2)[mask], tissue_labels
+
+
+def bases(t2s, tes):
+    """Return normalized S0 and T2* basis functions, each (n_voxels, n_echos)."""
+    phi_s0 = np.exp(-tes[None, :] / t2s[:, None])
+    phi_t2 = phi_s0 * tes[None, :] / t2s[:, None] ** 2
+    phi_s0 = phi_s0 / np.linalg.norm(phi_s0, axis=1, keepdims=True)
+    phi_t2 = phi_t2 / np.linalg.norm(phi_t2, axis=1, keepdims=True)
+    return phi_s0, phi_t2
+
+
+def true_contrast(betas, phi_s0, phi_t2):
+    """Return the weighted S0-vs-T2* contrast D for noiseless betas (n_voxels, n_echos)."""
+    weights = betas.mean(axis=1) ** 2
+    f_s0 = np.sum(phi_s0 * betas, axis=1) ** 2
+    f_t2 = np.sum(phi_t2 * betas, axis=1) ** 2
+    return np.sum(weights * (f_s0 - f_t2))
+
+
+def simulate(cond, rng):
+    """Simulate one dataset.
+
+    Returns
+    -------
+    dict
+        ``data`` (V, E, T), ``mixing`` (T, C), ``betas`` (V, E, C) true betas,
+        ``t2s_map`` (V,), ``mask`` (X, Y, Z) bool, ``tes`` (E,), and
+        ``d_true`` (C,) true contrasts.
+    """
+    tes = TES[: cond.n_echos]
+    mask = make_mask(cond.shape)
+    n_vox = int(mask.sum())
+    t2s_map, labels = make_t2s_map(rng, cond.shape, mask, cond.tissue)
+
+    # T2* field that generates the echo profiles.
+    if cond.q2_profile == "local":
+        t2s_profile = t2s_map
+    elif cond.q2_profile == "shared_tissue":
+        t2s_profile, _ = make_t2s_map(rng, cond.shape, mask, True, tissue_labels=labels)
+    else:
+        t2s_profile, _ = make_t2s_map(rng, cond.shape, mask, cond.tissue)
+
+    phi_s0, phi_t2 = bases(t2s_profile, tes)
+    # The tests estimate the contrast with the T2* map's bases, so the true contrast
+    # (and the exact Q1 null) is defined with those bases.
+    phi_s0_map, phi_t2_map = bases(t2s_map, tes)
+
+    betas = np.zeros((n_vox, cond.n_echos, cond.n_comps))
+    d_true = np.zeros(cond.n_comps)
+    for i_comp in range(cond.n_comps):
+        for _ in range(100):
+            # Spatially concentrated component amplitude maps.
+            amp = np.exp(1.5 * smooth_field(rng, cond.shape, 2.0))[mask]
+            amp_s0 = amp * (1 + 0.3 * smooth_field(rng, cond.shape, 2.0)[mask])
+            amp_t2 = amp * (1 + 0.3 * smooth_field(rng, cond.shape, 2.0)[mask])
+
+            def contrast(scale, amp_s0=amp_s0, amp_t2=amp_t2):
+                b = amp_s0[:, None] * phi_s0 + scale * amp_t2[:, None] * phi_t2
+                return true_contrast(b, phi_s0_map, phi_t2_map)
+
+            if not cond.q1_null:
+                scale = rng.uniform(0.2, 3.0)
+                break
+
+            # With mismatched profile and map T2*, some amplitude draws have no exact
+            # null crossing; redraw those.
+            if np.sign(contrast(1e-3)) != np.sign(contrast(1e3)):
+                scale = optimize.brentq(contrast, 1e-3, 1e3)
+                break
+        else:
+            raise RuntimeError("Could not draw a component with an exact Q1 null.")
+
+        betas[:, :, i_comp] = amp_s0[:, None] * phi_s0 + scale * amp_t2[:, None] * phi_t2
+        d_true[i_comp] = contrast(scale)
+
+    # Component time courses: smooth, standardized, mildly correlated with each other.
+    mixing = np.stack(
+        [gaussian_filter(rng.standard_normal(cond.n_vols), 1.0) for _ in range(cond.n_comps)],
+        axis=1,
+    )
+    mixing = (mixing - mixing.mean(0)) / mixing.std(0)
+
+    noise = make_noise(cond, rng, mask)
+    scale = np.abs(betas).mean() / cond.snr
+    data = np.einsum("vec,tc->vet", betas, mixing) + scale * noise
+    return {
+        "data": data,
+        "mixing": mixing,
+        "betas": betas,
+        "t2s_map": t2s_map,
+        "mask": mask,
+        "tissue_labels": None if labels is None else labels[mask],
+        "tes": tes,
+        "d_true": d_true,
+    }
+
+
+def make_noise(cond, rng, mask):
+    """Return noise (V, E, T) with spatial, echo, and temporal structure."""
+    n_e, n_t = cond.n_echos, cond.n_vols
+    white = rng.standard_normal((*cond.shape, n_e, n_t))
+
+    if cond.temporal_ar > 0:
+        for t in range(1, n_t):
+            white[..., t] = (
+                cond.temporal_ar * white[..., t - 1]
+                + np.sqrt(1 - cond.temporal_ar**2) * white[..., t]
+            )
+
+    if cond.spatial_sigma > 0:
+        for e in range(n_e):
+            for t in range(n_t):
+                white[..., e, t] = gaussian_filter(white[..., e, t], cond.spatial_sigma)
+
+    noise = white[mask]  # V, E, T
+    noise = noise / noise.std()
+
+    corr = np.full((n_e, n_e), cond.echo_corr)
+    np.fill_diagonal(corr, 1.0)
+    noise = np.einsum("ef,vft->vet", np.linalg.cholesky(corr), noise)
+    sd = 1 + cond.echo_sd_growth * np.linspace(0, 1, n_e)
+    return noise * sd[None, :, None]
+
+
+# ---------------------------------------------------------------------------
+# Estimation pieces
+# ---------------------------------------------------------------------------
+
+
+def fit_full_model(data, mixing):
+    """Fit every echo on the full mixing matrix, as tedana does.
+
+    Returns
+    -------
+    betas : (V, E, C)
+    fitted : (V, E, T)
+    resid : (V, E, T)
+    design : (T, C)
+        ``M (M'M)^-1``, so that ``betas = data @ design``.
+    """
+    design = mixing @ np.linalg.inv(mixing.T @ mixing)
+    betas = np.einsum("vet,tc->vec", data, design)
+    fitted = np.einsum("vec,tc->vet", betas, mixing)
+    return betas, fitted, data - fitted, design
+
+
+def weights_from_betas(betas):
+    """Data-derived weights, mimicking tedana's ``map weight ** 2``."""
+    return betas.mean(axis=1) ** 2
+
+
+def projection_ops(phi_s0, phi_t2):
+    """Projection matrices (V, E, E) for the S0-only, T2*-only, and full models.
+
+    Projections do not depend on the scale of the bases, so the estimands are
+    invariant to how the bases are scaled.
+    """
+    p_s0 = np.einsum("ve,vf->vef", phi_s0, phi_s0) / np.sum(phi_s0**2, axis=1)[:, None, None]
+    p_t2 = np.einsum("ve,vf->vef", phi_t2, phi_t2) / np.sum(phi_t2**2, axis=1)[:, None, None]
+    x = np.stack([phi_s0, phi_t2], axis=2)  # V, E, 2
+    xtx_inv = np.linalg.inv(np.einsum("vei,vej->vij", x, x))
+    p_full = np.einsum("vei,vij,vfj->vef", x, xtx_inv, x)
+    return {"s0": p_s0, "t2": p_t2, "full": p_full}
+
+
+def control_map(t2s_map, mask, tissue_labels=None, sigma=3.0):
+    """Return a control T2* map with only broad spatial (and tissue) structure.
+
+    The map is smoothed by normalized convolution within the mask. If tissue labels
+    are given, each tissue class is smoothed separately, so tissue boundaries and
+    tissue means are kept and only finer local variation is removed.
+    """
+    groups = np.zeros(len(t2s_map), dtype=int) if tissue_labels is None else tissue_labels
+    out = np.empty_like(t2s_map)
+    for group in np.unique(groups):
+        in_group = groups == group
+        sel = np.zeros(mask.shape, dtype=bool)
+        sel[mask] = in_group
+        vol = np.zeros(mask.shape)
+        vol[sel] = t2s_map[in_group]
+        num = gaussian_filter(vol, sigma)
+        den = gaussian_filter(sel.astype(float), sigma)
+        out[in_group] = num[sel] / den[sel]
+
+    return out
+
+
+def weighted_ssr(betas, weights, ops):
+    """Weighted explained sums of squares per component, for each model in ``ops``.
+
+    ``betas`` is (V, E, C), or (B, V, E, C) for B draws at once.
+    """
+    return {
+        key: np.sum(
+            weights * np.einsum("...vec,vef,...vfc->...vc", betas, proj, betas, optimize=True),
+            axis=-2,
+        )
+        for key, proj in ops.items()
+    }
+
+
+def estimands(ssr, ssr_controls):
+    """Map weighted SSRs to the Q1 and Q2 estimands (all per component)."""
+    out = {
+        "d": ssr["s0"] - ssr["t2"],
+        # Two-predictor Shapley (LMG) contribution of the T2* basis.
+        "share_t2": 0.5 * (ssr["t2"] + ssr["full"] - ssr["s0"]),
+        "full": ssr["full"],
+    }
+    for name, ssr_c in ssr_controls.items():
+        out[f"delta_{name}"] = ssr["full"] - ssr_c["full"]
+
+    return out
+
+
+def all_estimands(betas, weights, ops, ops_controls):
+    """Compute every estimand for one set of betas."""
+    ssr_controls = {name: weighted_ssr(betas, weights, o) for name, o in ops_controls.items()}
+    return estimands(weighted_ssr(betas, weights, ops), ssr_controls)
+
+
+def conditional_truth(betas_true, weights, t2s_map, controls, tes):
+    """Estimands evaluated on the true betas with the observed weights."""
+    ops = projection_ops(*bases(t2s_map, tes))
+    ops_controls = {name: projection_ops(*bases(c, tes)) for name, c in controls.items()}
+    out = all_estimands(betas_true, weights, ops, ops_controls)
+    out["frac_t2"] = out["share_t2"] / out["full"]
+    return out
+
+
+def block_indices(rng, n_t, block, circular=False):
+    """Return resampled time indices for one block-bootstrap draw.
+
+    Moving blocks start anywhere a full block fits, so the first and last
+    ``block - 1`` time points are drawn less often than the rest. Circular blocks
+    wrap around the end, so every time point is drawn equally often.
+    """
+    n_blocks = int(np.ceil(n_t / block))
+    if circular:
+        starts = rng.integers(0, n_t, n_blocks)
+        return ((starts[:, None] + np.arange(block)[None, :]) % n_t).ravel()[:n_t]
+
+    starts = rng.integers(0, n_t - block + 1, n_blocks)
+    return (starts[:, None] + np.arange(block)[None, :]).ravel()[:n_t]
+
+
+def analytic_bias(resid, design, weights, ops):
+    """Same-time analytic bias of the weighted SSRs, for comparison with the bootstrap.
+
+    ``E[b' P b] - beta' P beta = tr(P Sigma_v) [(M'M)^-1]_cc`` when residuals are
+    temporally white. ``design' design = (M'M)^-1``.
+    """
+    n_t = resid.shape[2]
+    n_c = design.shape[1]
+    cov = np.einsum("vet,vft->vef", resid, resid) / (n_t - n_c)
+    inv_diag = np.sum(design**2, axis=0)
+    return {
+        key: np.sum(
+            weights * np.einsum("vef,vfe->v", proj, cov)[:, None] * inv_diag[None, :],
+            axis=0,
+        )
+        for key, proj in ops.items()
+    }
+
+
+def wild_signs(rng, n_t, block):
+    """Rademacher signs, one per block of ``block`` consecutive time points.
+
+    Sharing a sign within a block keeps the residuals' short-range temporal
+    autocorrelation (a dependent wild bootstrap). ``block=1`` is the ordinary
+    wild bootstrap. The block grid starts at a random offset in each draw.
+    """
+    offset = rng.integers(0, block)
+    n_blocks = int(np.ceil((n_t + offset) / block))
+    signs = rng.choice([-1.0, 1.0], n_blocks)
+    return np.repeat(signs, block)[offset : offset + n_t]
+
+
+def fit_ar(resid, order):
+    """Yule-Walker AR coefficients for every voxel-echo residual series.
+
+    Parameters
+    ----------
+    resid : (V, E, T) array
+    order : int
+
+    Returns
+    -------
+    phi : (V, E, order) array
+        Coefficients. Series whose fitted model is not stationary get zeros.
+    """
+    n_t = resid.shape[2]
+    x = resid - resid.mean(axis=2, keepdims=True)
+    acov = np.stack(
+        [np.sum(x[..., : n_t - k] * x[..., k:], axis=2) / n_t for k in range(order + 1)],
+        axis=-1,
+    )  # V, E, order + 1
+    idx = np.abs(np.arange(order)[:, None] - np.arange(order)[None, :])
+    toeplitz = acov[..., idx]  # V, E, order, order
+    phi = np.linalg.solve(toeplitz, acov[..., 1:, None])[..., 0]
+
+    # Zero out non-stationary fits (any companion-matrix eigenvalue on or outside
+    # the unit circle).
+    flat = phi.reshape(-1, order)
+    companion = np.zeros((flat.shape[0], order, order))
+    companion[:, 0, :] = flat
+    if order > 1:
+        companion[:, np.arange(1, order), np.arange(order - 1)] = 1.0
+
+    stable = np.max(np.abs(np.linalg.eigvals(companion)), axis=1) < 0.98
+    flat[~stable] = 0.0
+    return flat.reshape(phi.shape)
+
+
+def sieve_noise_betas(innov, phi, start, design, signs):
+    """Betas of AR-recolored, sign-flipped innovations, for many draws at once.
+
+    Each draw's noise series is ``x = L^-1 (u * s)``, where ``u`` holds ``start``
+    for the first ``order`` time points and ``innov`` after them, ``s`` is that
+    draw's signs, and ``L`` is the series' AR filter (``x_t - sum_k phi_k x_{t-k}``
+    for ``t >= order``, identity before). Its betas are ``design' x``. Because this
+    is linear in ``s``, it equals ``sum_t s_t u_t G_t`` with ``G = L^-T design``,
+    which is computed once per series by a backward recursion. That replaces the
+    AR filter and the refit in every draw by one matrix product.
+
+    Parameters
+    ----------
+    innov : (V, E, T) array
+        Innovations; the first ``order`` time points are unused.
+    phi : (V, E, order) array
+    start : (V, E, order) array
+        Values that start the recursion.
+    design : (T, C) array
+        ``M (M'M)^-1``.
+    signs : (B, T) array
+
+    Returns
+    -------
+    (B, V, E, C) array
+    """
+    order = phi.shape[-1]
+    n_t = innov.shape[2]
+    g = np.broadcast_to(design, innov.shape[:2] + design.shape).copy()  # V, E, T, C
+    for s in range(n_t - 2, -1, -1):
+        for k in range(1, order + 1):
+            if order <= s + k < n_t:
+                g[:, :, s] += phi[..., k - 1 : k] * g[:, :, s + k]
+
+    u = innov.copy()
+    u[..., :order] = start
+    return np.einsum("bt,vetc->bvec", signs, u[..., None] * g, optimize=True)
+
+
+def residual_lag_operator(mixing, max_lag):
+    """Map noise autocovariances to the expected autocovariances of the residuals.
+
+    The residuals are ``r = Q eps`` with ``Q = I - M (M'M)^-1 M'``. For stationary
+    noise with autocovariance ``gamma_j`` at lag j, ``E[r r'] = Q Gamma Q`` with
+    ``Gamma = sum_j gamma_j L_j``, where ``L_j`` has ones where ``|t - s| = j``. The
+    residuals' sample autocovariance ``c_k = (1/T) sum_t r_t r_{t+k}`` then has
+    ``E[c_k] = sum_j A[k, j] gamma_j``.
+
+    Returns
+    -------
+    A : (max_lag + 1, T) array
+    """
+    # sum_t (Q L_j Q)[t, t + k] = sum_{a, b} L_j[a, b] R_k[a, b], with
+    # R_k[a, b] = sum_t Q[t, a] Q[b, t + k], so A[k, j] sums R_k over |a - b| = j.
+    n_t = mixing.shape[0]
+    q = np.eye(n_t) - mixing @ np.linalg.pinv(mixing)
+    lags = np.abs(np.subtract.outer(np.arange(n_t), np.arange(n_t))).ravel()
+    a = np.zeros((max_lag + 1, n_t))
+    for k in range(max_lag + 1):
+        r_k = q[: n_t - k].T @ q[:, k:].T
+        a[k] = np.bincount(lags, weights=r_k.ravel(), minlength=n_t) / n_t
+
+    return a
+
+
+def ar_acf(phi, n_lags):
+    """Autocorrelations at lags 0..n_lags-1 for AR(1) or AR(2) coefficient rows (G, p)."""
+    n_grid, order = phi.shape
+    rho = np.zeros((n_grid, n_lags))
+    rho[:, 0] = 1.0
+    if order == 1:
+        rho[:, 1:] = phi[:, :1] ** np.arange(1, n_lags)[None, :]
+    elif order == 2:
+        rho[:, 1] = phi[:, 0] / (1 - phi[:, 1])
+        for j in range(2, n_lags):
+            rho[:, j] = phi[:, 0] * rho[:, j - 1] + phi[:, 1] * rho[:, j - 2]
+    else:
+        raise ValueError("Only AR(1) and AR(2) are supported.")
+
+    return rho
+
+
+def ar_grid(order):
+    """Candidate AR coefficients covering the stationary region."""
+    if order == 1:
+        return np.linspace(-0.5, 0.97, 300)[:, None]
+
+    f1, f2 = np.meshgrid(np.linspace(-1.0, 1.95, 90), np.linspace(-0.95, 0.95, 70))
+    grid = np.column_stack([f1.ravel(), f2.ravel()])
+    stationary = (grid[:, 0] + grid[:, 1] < 0.97) & (grid[:, 1] - grid[:, 0] < 0.97)
+    return grid[stationary]
+
+
+def fit_ar_projected(resid, mixing, order):
+    """Fit AR(``order``) noise models that account for projecting out the mixing matrix.
+
+    For every voxel-echo series, choose the AR coefficients whose implied residual
+    autocorrelations (noise autocovariances passed through ``residual_lag_operator``)
+    best match the residuals' observed autocorrelations at lags 1..order. The noise
+    variance then follows from the lag-0 match.
+
+    Returns
+    -------
+    phi : (V, E, order) array
+        AR coefficients of the noise (not of the residuals).
+    gamma0 : (V, E) array
+        Marginal variance of the noise.
+    sigma2 : (V, E) array
+        Innovation variance of the noise.
+    """
+    n_t = resid.shape[2]
+    a = residual_lag_operator(mixing, order)
+    grid = ar_grid(order)
+    rho = ar_acf(grid, n_t)
+    pred = rho @ a.T  # (G, order + 1): E[c_k] / gamma0
+    pred_ratio = pred[:, 1:] / pred[:, :1]
+
+    c = np.stack(
+        [np.sum(resid[..., : n_t - k] * resid[..., k:], axis=2) / n_t for k in range(order + 1)],
+        axis=-1,
+    )
+    obs_ratio = (c[..., 1:] / c[..., :1]).reshape(-1, order)
+    best = np.empty(len(obs_ratio), dtype=int)
+    for start in range(0, len(obs_ratio), 500):
+        chunk = obs_ratio[start : start + 500]
+        dist = np.sum((chunk[:, None, :] - pred_ratio[None, :, :]) ** 2, axis=2)
+        best[start : start + 500] = np.argmin(dist, axis=1)
+
+    shape = resid.shape[:2]
+    phi = grid[best].reshape(*shape, order)
+    gamma0 = c[..., 0] / pred[best, 0].reshape(shape)
+    sigma2 = gamma0 * (1 - np.sum(grid[best] * rho[best, 1 : order + 1], axis=1)).reshape(shape)
+    return phi, gamma0, sigma2
+
+
+def segment_bootstrap(
+    data,
+    mixing,
+    weights,
+    ops,
+    ops_controls,
+    rng,
+    n_boot,
+    block,
+    circular,
+    resample="block",
+    ar_order=2,
+):
+    """Residual bootstrap of every estimand for one time segment.
+
+    The weights are given (not recomputed), and the mixing matrix is the segment's
+    rows. Returns the observed estimands, the bootstrap draws (each ``(n_boot, C)``),
+    and the analytic same-time bias of the SSRs.
+
+    ``resample="block"`` resamples blocks of residuals (moving or circular).
+    ``resample="wild"`` keeps every residual at its own time point and multiplies
+    it by a random sign shared across voxels and echoes (and within a block of
+    time points). Each residual is first divided by ``sqrt(1 - h_t)``, where
+    ``h_t`` is the leverage of time point t in the mixing matrix (HC2), so its
+    variance matches the noise variance at that time point.
+
+    ``resample="sieve"`` is an AR-sieve wild bootstrap. An AR(``ar_order``) model
+    is fit to each voxel-echo series of the leverage-adjusted residuals. Each draw
+    multiplies the innovations by per-time-point random signs (shared across voxels
+    and echoes, so spatial and echo correlation is kept) and passes them back
+    through each series' AR filter. No blocks are used.
+
+    ``resample="sieve_pc"`` is the same, but with projection-corrected AR fits
+    (``fit_ar_projected``). The innovations are rescaled to the fitted noise
+    innovation variance, so each draw is full (unprojected) AR noise, and the refit
+    on the mixing matrix projects it just as the real noise was projected.
+    """
+    n_t, n_c = mixing.shape
+    betas, fitted, resid, design = fit_full_model(data, mixing)
+
+    if resample == "sieve_pc":
+        phi, gamma0, sigma2 = fit_ar_projected(resid, mixing, ar_order)
+        innov = resid.copy()
+        for k in range(1, ar_order + 1):
+            innov[..., ar_order:] -= phi[..., k - 1 : k] * resid[..., ar_order - k : n_t - k]
+
+        innov_var = np.mean(innov[..., ar_order:] ** 2, axis=2)
+        innov *= np.sqrt(sigma2 / innov_var)[..., None]
+        start = resid[..., :ar_order] * np.sqrt(gamma0 / np.mean(resid**2, axis=2))[..., None]
+        resid_boot = resid
+    elif resample in ("wild", "sieve"):
+        leverage = np.einsum("tc,tc->t", mixing, design)  # diag of M (M'M)^-1 M'
+        resid_boot = resid / np.sqrt(1 - leverage)[None, None, :]
+        if resample == "sieve":
+            phi = fit_ar(resid_boot, ar_order)
+            innov = resid_boot.copy()
+            for k in range(1, ar_order + 1):
+                innov[..., ar_order:] -= (
+                    phi[..., k - 1 : k] * resid_boot[..., ar_order - k : n_t - k]
+                )
+    else:
+        # Inflate residuals for the degrees of freedom used by the fit.
+        resid_boot = resid * np.sqrt(n_t / (n_t - n_c))
+
+    obs = all_estimands(betas, weights, ops, ops_controls)
+    # The fitted values' betas are ``betas`` (design' M = I), so each draw's betas
+    # are ``betas`` plus the betas of its noise.
+    if resample in ("sieve", "sieve_pc"):
+        if resample == "sieve":
+            start = resid_boot[..., :ar_order]
+
+        signs = rng.choice([-1.0, 1.0], (n_boot, n_t))
+        noise_betas = sieve_noise_betas(innov, phi, start, design, signs)
+    else:
+        noise_betas = np.empty((n_boot,) + betas.shape)
+        for b in range(n_boot):
+            if resample == "wild":
+                noise_star = resid_boot * wild_signs(rng, n_t, block)[None, None, :]
+            else:
+                noise_star = resid_boot[:, :, block_indices(rng, n_t, block, circular)]
+
+            noise_betas[b] = np.einsum("vet,tc->vec", noise_star, design)
+
+    draws = {key: [] for key in obs}
+    for chunk in range(0, n_boot, 50):
+        betas_star = betas[None] + noise_betas[chunk : chunk + 50]
+        for key, val in all_estimands(betas_star, weights, ops, ops_controls).items():
+            draws[key].append(val)
+
+    draws = {key: np.concatenate(val) for key, val in draws.items()}
+    return obs, draws, analytic_bias(resid, design, weights, ops)
+
+
+def bootstrap_tests(
+    data,
+    mixing,
+    t2s_map,
+    controls,
+    tes,
+    rng,
+    n_boot=199,
+    block=None,
+    frac_min_z=3.0,
+    weight_mode="data",
+    weights=None,
+    circular=False,
+    resample="block",
+    ar_order=2,
+):
+    """Conditional residual bootstrap for the Q1 and Q2 estimands.
+
+    The mixing matrix, the T2* map, the control maps, and the weights are held fixed.
+    Each draw adds blocks of the full-model residuals (whole volumes, all echoes) to
+    the fitted values and refits.
+
+    The bootstrap bias, ``mean(draws) - observed``, is subtracted from each
+    estimate. Because every estimand is a quadratic form in the betas, this is the
+    noise term ``E[eps' P eps]``, estimated with the residuals' real temporal
+    autocorrelation rather than the same-time covariance.
+
+    Parameters
+    ----------
+    weight_mode : {"data", "given", "crossfit", "split"}
+        How the spatial weights are obtained.
+
+        - ``"data"``: from the betas of the whole run, as tedana does. The weights
+          are then correlated with the noise in the same betas.
+        - ``"given"``: use ``weights`` (for example, oracle weights in simulations).
+        - ``"crossfit"``: split the run into two halves. Weights from each half are
+          applied to the estimands of the other half, and the two are averaged.
+        - ``"split"``: weights from the first half, estimands from the second half
+          only.
+    circular : bool
+        Use circular instead of moving blocks (``resample="block"`` only).
+    resample : {"block", "wild", "sieve", "sieve_pc"}
+        Block resampling of residuals, a leverage-adjusted wild bootstrap with
+        signs shared within blocks of time points, or an AR-sieve wild bootstrap
+        (plain, or with projection-corrected AR fits; see ``segment_bootstrap``).
+    ar_order : int
+        AR order for ``resample="sieve"``.
+
+    Returns
+    -------
+    dict
+        Per-component arrays: bias-corrected estimates (``d``, ``delta_<control>``),
+        bootstrap SEs (``*_se``), basic-bootstrap 95% limits for ``d``
+        (``d_lo``, ``d_hi``), the analytic same-time correction of ``d``
+        (``d_analytic``), the Shapley T2* fraction ``frac_t2`` with ``frac_se``
+        (NaN when the full model's corrected SSR is under ``frac_min_z`` SEs), and
+        ``weights``, the weights the conditional truth must use. Every estimand is
+        linear in the weights, so for ``"crossfit"`` these are the average of the
+        two halves' weights.
+    """
+    n_t = mixing.shape[0]
+    ops = projection_ops(*bases(t2s_map, tes))
+    ops_controls = {name: projection_ops(*bases(c, tes)) for name, c in controls.items()}
+
+    if weight_mode in ("data", "given"):
+        if weight_mode == "data":
+            weights = weights_from_betas(fit_full_model(data, mixing)[0])
+
+        segments = [(slice(0, n_t), weights)]
+        truth_weights = weights
+    else:
+        half = n_t // 2
+        first, second = slice(0, half), slice(half, n_t)
+        w_first = weights_from_betas(fit_full_model(data[:, :, first], mixing[first])[0])
+        w_second = weights_from_betas(fit_full_model(data[:, :, second], mixing[second])[0])
+        if weight_mode == "crossfit":
+            segments = [(second, w_first), (first, w_second)]
+            truth_weights = (w_first + w_second) / 2
+        elif weight_mode == "split":
+            segments = [(second, w_first)]
+            truth_weights = w_first
+        else:
+            raise ValueError(f"Unknown weight_mode: {weight_mode}")
+
+    results = []
+    for seg, seg_weights in segments:
+        seg_t = seg.stop - seg.start
+        seg_block = block if block is not None else max(2, int(round(seg_t ** (1 / 3))))
+        results.append(
+            segment_bootstrap(
+                data[:, :, seg],
+                mixing[seg],
+                seg_weights,
+                ops,
+                ops_controls,
+                rng,
+                n_boot,
+                seg_block,
+                circular,
+                resample,
+                ar_order,
+            )
+        )
+
+    # Average the segments. Draws from different segments are independent, so
+    # pairing them by index gives draws of the average.
+    obs = {key: np.mean([r[0][key] for r in results], axis=0) for key in results[0][0]}
+    draws = {key: np.mean([r[1][key] for r in results], axis=0) for key in results[0][1]}
+    d_analytic_bias = np.mean([r[2]["s0"] - r[2]["t2"] for r in results], axis=0)
+
+    bias = {key: draws[key].mean(axis=0) - obs[key] for key in obs}
+    out = {}
+    for key in obs:
+        if key in ("share_t2", "full"):
+            continue
+
+        out[key] = obs[key] - bias[key]
+        out[f"{key}_se"] = draws[key].std(axis=0, ddof=1)
+
+    lo, hi = np.percentile(draws["d"], [2.5, 97.5], axis=0)
+    out["d_lo"], out["d_hi"] = 2 * obs["d"] - hi, 2 * obs["d"] - lo
+    out["d_analytic"] = obs["d"] - d_analytic_bias
+
+    share = obs["share_t2"] - bias["share_t2"]
+    full = obs["full"] - bias["full"]
+    frac_draws = (draws["share_t2"] - bias["share_t2"]) / (draws["full"] - bias["full"])
+    full_z = full / draws["full"].std(axis=0, ddof=1)
+    out["frac_t2"] = np.where(full_z >= frac_min_z, share / full, np.nan)
+    out["frac_se"] = np.where(full_z >= frac_min_z, frac_draws.std(axis=0, ddof=1), np.nan)
+    out["weights"] = truth_weights
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Q2 baseline: surrogate T2* maps
+# ---------------------------------------------------------------------------
+
+
+def fourier_surrogate(rng, t2s_map, mask):
+    """Amplitude-adjusted Fourier surrogate of a masked map.
+
+    Randomize the phases of the 3D Fourier transform (keeping the power spectrum),
+    then rank-match the result to the original values within the mask.
+    """
+    vol = np.full(mask.shape, t2s_map.mean())
+    vol[mask] = t2s_map
+    spec = np.fft.rfftn(vol - vol.mean())
+    phases = np.angle(np.fft.rfftn(rng.standard_normal(mask.shape)))
+    surr = np.fft.irfftn(np.abs(spec) * np.exp(1j * phases), s=mask.shape)[mask]
+    out = np.empty_like(t2s_map)
+    out[np.argsort(surr)] = np.sort(t2s_map)
+    return out
+
+
+def surrogate_test(betas, weights, t2s_map, mask, tes, rng, n_null=199):
+    """Q2 baseline: p-value that the real map fits better than Fourier surrogates (C,)."""
+    obs = weighted_ssr(betas, weights, {"full": projection_ops(*bases(t2s_map, tes))["full"]})
+    null = []
+    for _ in range(n_null):
+        surr = fourier_surrogate(rng, t2s_map, mask)
+        ops = {"full": projection_ops(*bases(surr, tes))["full"]}
+        null.append(weighted_ssr(betas, weights, ops)["full"])
+
+    return (np.sum(np.array(null) >= obs["full"][None, :], axis=0) + 1) / (n_null + 1)
