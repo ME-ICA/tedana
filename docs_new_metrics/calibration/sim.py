@@ -49,6 +49,9 @@ class Condition:
     q2_profile: str = "independent"
     q1_null: bool = True  # if True, each component's true S0-vs-T2* contrast is exactly 0
     snr: float = 1.0
+    # If True, every true beta is zero (the noise level is kept), as in the
+    # real-data residual null.
+    zero_signal: bool = False
     # Echo times in seconds; if None, the first ``n_echos`` of ``TES`` (PAFIN's).
     tes: tuple = None
 
@@ -201,6 +204,10 @@ def simulate(cond, rng):
 
     noise = make_noise(cond, rng, mask)
     scale = np.abs(betas).mean() / cond.snr
+    if cond.zero_signal:
+        betas[:] = 0.0
+        d_true[:] = 0.0
+
     data = np.einsum("vec,tc->vet", betas, mixing) + scale * noise
     return {
         "data": data,
@@ -589,6 +596,7 @@ def segment_bootstrap(
     leverage_adjust=True,
     ar_pool=False,
     studentized=False,
+    comp_chunk=None,
 ):
     """Residual bootstrap of every estimand for one time segment.
 
@@ -660,30 +668,66 @@ def segment_bootstrap(
             start = resid_boot[..., :ar_order]
 
         signs = rng.choice([-1.0, 1.0], (n_boot, n_t))
-        noise_betas = sieve_noise_betas(innov, phi, start, design, signs)
     else:
-        noise_betas = np.empty((n_boot,) + betas.shape)
-        for b in range(n_boot):
-            if resample == "wild":
-                noise_star = resid_boot * wild_signs(rng, n_t, block)[None, None, :]
-            else:
-                noise_star = resid_boot[:, :, block_indices(rng, n_t, block, circular)]
+        # Resampling indices or signs for every draw, shared by all component chunks.
+        if resample == "wild":
+            plans = [wild_signs(rng, n_t, block) for _ in range(n_boot)]
+        else:
+            plans = [block_indices(rng, n_t, block, circular) for _ in range(n_boot)]
 
-            noise_betas[b] = np.einsum("vet,tc->vec", noise_star, design)
-
-    draws = {key: [] for key in obs}
-    for chunk in range(0, n_boot, 50):
-        betas_star = betas[None] + noise_betas[chunk : chunk + 50]
-        for key, val in all_estimands(betas_star, weights, ops, ops_controls).items():
-            draws[key].append(val)
-
-    draws = {key: np.concatenate(val) for key, val in draws.items()}
     quad_ops = {"d": ops["s0"] - ops["t2"]}
     for name, o in ops_controls.items():
         quad_ops[f"delta_{name}"] = ops["full"] - o["full"]
 
-    stud = studentize(betas, noise_betas, weights, quad_ops, draws) if studentized else {}
-    return obs, draws, analytic_bias(resid, design, weights, ops), stud
+    # Each component's estimands depend only on its own betas and weights, so the
+    # components can be processed in chunks (to bound memory) with the same draws.
+    chunk_size = n_c if comp_chunk is None else comp_chunk
+    draws = {key: [] for key in obs}
+    noise_draws = {key: [] for key in obs}  # estimands of the bootstrap noise alone
+    stud = {}
+    for c0 in range(0, n_c, chunk_size):
+        cs = slice(c0, c0 + chunk_size)
+        b_c, w_c, d_c = betas[..., cs], weights[:, cs], design[:, cs]
+        if resample in ("sieve", "sieve_pc"):
+            noise_betas = sieve_noise_betas(innov, phi, start, d_c, signs)
+        else:
+            noise_betas = np.empty((n_boot,) + b_c.shape)
+            for b, plan in enumerate(plans):
+                if resample == "wild":
+                    noise_star = resid_boot * plan[None, None, :]
+                else:
+                    noise_star = resid_boot[:, :, plan]
+
+                noise_betas[b] = np.einsum("vet,tc->vec", noise_star, d_c)
+
+        chunk_draws = {key: [] for key in obs}
+        chunk_noise = {key: [] for key in obs}
+        for d0 in range(0, n_boot, 50):
+            nb_d = noise_betas[d0 : d0 + 50]
+            for key, val in all_estimands(b_c[None] + nb_d, w_c, ops, ops_controls).items():
+                chunk_draws[key].append(val)
+
+            for key, val in all_estimands(nb_d, w_c, ops, ops_controls).items():
+                chunk_noise[key].append(val)
+
+        chunk_draws = {key: np.concatenate(val) for key, val in chunk_draws.items()}
+        for key, val in chunk_draws.items():
+            draws[key].append(val)
+            noise_draws[key].append(np.concatenate(chunk_noise[key]))
+
+        if studentized:
+            for key, val in studentize(b_c, noise_betas, w_c, quad_ops, chunk_draws).items():
+                stud.setdefault(key, {"se": [], "t_q": []})
+                stud[key]["se"].append(val["se"])
+                stud[key]["t_q"].append(val["t_q"])
+
+    draws = {key: np.concatenate(val, axis=1) for key, val in draws.items()}
+    noise_draws = {key: np.concatenate(val, axis=1) for key, val in noise_draws.items()}
+    stud = {
+        key: {"se": np.concatenate(val["se"]), "t_q": np.concatenate(val["t_q"], axis=1)}
+        for key, val in stud.items()
+    }
+    return obs, draws, analytic_bias(resid, design, weights, ops), stud, noise_draws
 
 
 T_LEVELS = np.array([0.005, 0.01, 0.025, 0.05, 0.95, 0.975, 0.99, 0.995])
@@ -735,7 +779,7 @@ def bootstrap_tests(
     n_boot=199,
     block=None,
     frac_min_z=3.0,
-    weight_mode="data",
+    weight_mode="crossfit",
     weights=None,
     circular=False,
     resample="sieve_pc",
@@ -743,6 +787,8 @@ def bootstrap_tests(
     leverage_adjust=True,
     ar_pool=False,
     studentized=False,
+    comp_chunk=None,
+    se_correction=True,
 ):
     """Conditional residual bootstrap for the Q1 and Q2 estimands.
 
@@ -763,8 +809,10 @@ def bootstrap_tests(
         - ``"data"``: from the betas of the whole run, as tedana does. The weights
           are then correlated with the noise in the same betas.
         - ``"given"``: use ``weights`` (for example, oracle weights in simulations).
-        - ``"crossfit"``: split the run into two halves. Weights from each half are
-          applied to the estimands of the other half, and the two are averaged.
+        - ``"crossfit"`` (the default): split the run into two halves. Weights from
+          each half are applied to the estimands of the other half, and the two are
+          averaged. This removes the correlation between the weights and the noise,
+          which biases Q1 when a component has little signal.
         - ``"split"``: weights from the first half, estimands from the second half
           only.
     circular : bool
@@ -784,6 +832,12 @@ def bootstrap_tests(
     studentized : bool
         Also return studentized (bootstrap-t) SEs and pivot quantiles,
         ``<estimand>_se_t`` and ``<estimand>_t_q`` (see ``studentize``).
+    comp_chunk : int or None
+        Process the bootstrap draws this many components at a time, to bound
+        memory on real data. The results don't depend on it.
+    se_correction : bool
+        Report the SE with the noise-by-noise term corrected as ``*_se`` (the
+        default); the plain SD of the draws is always in ``*_se_raw``.
 
     Returns
     -------
@@ -841,6 +895,7 @@ def bootstrap_tests(
                 leverage_adjust,
                 ar_pool,
                 studentized,
+                comp_chunk,
             )
         )
 
@@ -848,6 +903,7 @@ def bootstrap_tests(
     # pairing them by index gives draws of the average.
     obs = {key: np.mean([r[0][key] for r in results], axis=0) for key in results[0][0]}
     draws = {key: np.mean([r[1][key] for r in results], axis=0) for key in results[0][1]}
+    noise = {key: np.mean([r[4][key] for r in results], axis=0) for key in results[0][4]}
     d_analytic_bias = np.mean([r[2]["s0"] - r[2]["t2"] for r in results], axis=0)
 
     bias = {key: draws[key].mean(axis=0) - obs[key] for key in obs}
@@ -857,7 +913,15 @@ def bootstrap_tests(
             continue
 
         out[key] = obs[key] - bias[key]
-        out[f"{key}_se"] = draws[key].std(axis=0, ddof=1)
+        se_raw = draws[key].std(axis=0, ddof=1)
+        # The draws are centered on the noisy betas, so their variance counts the
+        # noise-by-noise term 2 tr((P Sigma)^2) three times instead of once. For
+        # sign-symmetric noise that term is Var q(eta), so subtract it twice, and
+        # never go below it (the variance at zero signal).
+        var_noise = noise[key].var(axis=0, ddof=1)
+        se_c = np.sqrt(np.maximum(se_raw**2 - 2 * var_noise, var_noise))
+        out[f"{key}_se"] = se_c if se_correction else se_raw
+        out[f"{key}_se_raw"] = se_raw
 
     # Studentized pivots are only defined for a single segment.
     if len(results) == 1:

@@ -90,6 +90,19 @@ CONDITIONS = [
     ),
 ]
 
+# Zero-signal nulls: every true beta is zero, as in the real-data residual null.
+CONDITIONS += [
+    replace(BASE, name="zero signal", zero_signal=True, temporal_ar=0.4, **NOISY),
+    replace(
+        BASE,
+        name="zero signal, T=100",
+        zero_signal=True,
+        temporal_ar=0.4,
+        n_vols=100,
+        **NOISY,
+    ),
+]
+
 # Echo schedules and run lengths of the real-data validation sets. The default
 # schedule (``sim.TES``) is PAFIN's.
 SCHEDULES = {
@@ -181,6 +194,7 @@ def run_condition(cond, n_datasets, n_boot, rng, **boot_kw):
                 "surr_p": p_surr[c],
                 "d": res["d"][c],
                 "d_se": res["d_se"][c],
+                "d_se_raw": res["d_se_raw"][c],
                 "d_lo": res["d_lo"][c],
                 "d_hi": res["d_hi"][c],
                 "d_analytic": res["d_analytic"][c],
@@ -198,6 +212,7 @@ def run_condition(cond, n_datasets, n_boot, rng, **boot_kw):
                 key = f"delta_{name}"
                 row[key] = res[key][c]
                 row[f"{key}_se"] = res[f"{key}_se"][c]
+                row[f"{key}_se_raw"] = res[f"{key}_se_raw"][c]
                 row[f"{key}_true"] = truth[key][c]
                 if studentized:
                     row[f"{key}_se_t"] = res[f"{key}_se_t"][c]
@@ -217,6 +232,8 @@ def summarize(name, df):
     out = {"condition": name}
     err = df["d"] - df["d_true"]
     out["Q1 SD of z (target 1)"] = f"{np.std(err / df['d_se']):.3f}"
+    out["Q1 SD of z, raw SE"] = f"{np.std(err / df['d_se_raw']):.3f}"
+    out["Q1 mean of z"] = f"{np.mean(err / df['d_se']):+.3f}"
     out["Q1 coverage, normal (target .95)"] = rate_ci(np.abs(err) <= Z[0.05] * df["d_se"])
     out["Q1 coverage, basic bootstrap"] = rate_ci(
         (df["d_lo"] <= df["d_true"]) & (df["d_true"] <= df["d_hi"])
@@ -237,6 +254,9 @@ def summarize(name, df):
             )
 
     for alpha in (0.05, 0.01):
+        out[f"Q1 raw-SE reject D=0, a={alpha}"] = rate_ci(
+            np.abs(df["d"] / df["d_se_raw"]) > Z[alpha]
+        )
         out[f"Q1 proposed reject D=0, a={alpha}"] = rate_ci(
             np.abs(df["d"] / df["d_se"]) > Z[alpha]
         )
@@ -252,11 +272,16 @@ def summarize(name, df):
     for control in ("smooth", "tissue"):
         est, se = df[f"delta_{control}"], df[f"delta_{control}_se"]
         true = df[f"delta_{control}_true"]
+        se_raw = df[f"delta_{control}_se_raw"]
         out[f"Q2 {control} control, SD of z"] = f"{np.std((est - true) / se):.3f}"
+        out[f"Q2 {control} control, SD of z, raw SE"] = f"{np.std((est - true) / se_raw):.3f}"
         out[f"Q2 {control} control, coverage"] = rate_ci(np.abs(est - true) <= Z[0.05] * se)
         for alpha in (0.05, 0.01):
             reject = est / se > Z1[alpha]
             out[f"Q2 {control} control, reject (all), a={alpha}"] = rate_ci(reject)
+            out[f"Q2 {control} control, raw-SE reject (all), a={alpha}"] = rate_ci(
+                est / se_raw > Z1[alpha]
+            )
             if studentized:
                 t_obs = est / df[f"delta_{control}_se_t"]
                 reject_t = t_obs > df[f"delta_{control}_t{1 - alpha:.2f}"]

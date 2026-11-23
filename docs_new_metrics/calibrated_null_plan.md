@@ -845,3 +845,466 @@ What this shows:
   rejects 80–84% and the Fourier surrogate 55–63%.
 
 **Next step:** the real-data residual null on DIVA, PAFIN, and the motor task.
+
+### Real-data null: pilot and a zero-signal problem (2026-11-22)
+
+`calibration/real_null.py` builds the real-data null for each run:
+
+1. Load the per-echo data in the mask, demean each series, and subsample voxels
+   on a regular grid (`--stride 2`).
+2. Fit the run's ICA mixing matrix and keep the residuals.
+3. Circularly shift the residuals in time, jointly for all voxels and echoes,
+   so every true beta is exactly zero.
+4. Run `sim.bootstrap_tests` with the run's mixing matrix, and optionally the
+   current `compute_te_variance_permutation`.
+
+The T2\* control map is computed on the full mask before subsampling.
+`sim.segment_bootstrap` now processes components in chunks (`comp_chunk`) to
+bound memory; that leaves every output unchanged.
+
+Pilot inputs:
+
+- **Motor task:** sub-01 handgrasp run-1, with the mixing matrix and T2\* map
+  from `ds007661-kapparho-heldout/.../source-1_weight-optcom_mean`, which
+  dropped 10 dummy volumes.
+- **DIVA:** sub-Blossom ses-01 EIRT run-1, with the mixing matrix from
+  `regressor-kapparho/stage3/.../seed-1_weight-optcom_mean`.
+- **PAFIN:** most per-echo files are git-annex links without content. Only
+  sub-20188 (excluded) and sub-20463 rat PA run-01 have data, and the latter
+  has no mixing matrix, so tedana was run on it locally.
+
+**Motor-task pilot** (13k voxels, 33 components, 200 volumes; 3 shifts, 99
+component tests; rejection at α = 0.05):
+
+| Variant | Q1 SD(z), mean(z) | Q2 SD(z) | Q1, Q2 rejection |
+|---|---|---|---|
+| proposed, data weights | 0.55, +0.57 | 0.62 | 0%, 0% |
+| + corrected SE (see below) | 0.64, +0.65 | 0.89 | 1%, 3% |
+| cross-fitted weights, corrected SE | 0.68, −0.22 | 0.67 | 0%, 2% |
+| current `p_t2` / `p_s0` / `p_s0_gt_t2` | | | 40% / 89% / 76% |
+
+Each shift took about 2 minutes, with a peak of about 7 GB.
+
+**Two problems at zero signal**, which the simulations hid because the
+signal dominated:
+
+- **The bootstrap SE is too large.** The draws are centered on noisy betas,
+  so for a quadratic form `q`, `E[Var*] = 4 β'PΣPβ + 6 tr((PΣ)²)`, whereas
+  the true variance is `4 β'PΣPβ + 2 tr((PΣ)²)`. For sign-symmetric noise,
+  `2 tr((PΣ)²) = Var q(η)`, which the bootstrap noise alone estimates.
+  `bootstrap_tests` now also returns `*_se_c`, with
+  `SE_c² = max(Var(draws) − 2 Var q(η), Var q(η))`.
+- **Data-derived weights bias Q1.** The weight (mean over echoes of β̂)²
+  measures β̂ along a flat, S0-like profile, so under pure noise the
+  heavily weighted voxels are those whose noise looks S0-like. The bootstrap
+  holds the weights fixed and cannot see this.
+
+**Is the null construction to blame?** Shifted residuals have already had
+the mixing matrix projected out once. The simulator settles it: pure noise
+with every true beta zero, tested both as raw noise and as shifted residuals
+of the noise (smooth+echo+AR0.4, 40 datasets, 400 component tests per row):
+
+| Weights, SE | Q1 SD(z) | Q1 mean(z) | Q1 reject | Q2 SD(z) | Q2 reject |
+|---|---|---|---|---|---|
+| data, plain | 0.45 | −1.56 | 0.18 | 0.81 | 0.007 |
+| data, corrected | 0.48 | −1.75 | 0.29 | 0.93 | 0.022 |
+| cross-fit, plain | 0.62 | +0.05 | 0.00 | 0.57 | 0.003 |
+| cross-fit, corrected | 0.86 | +0.07 | 0.015 | 0.83 | 0.035 |
+
+Shifted residuals gave SDs within 0.04 and means within 0.1 of raw noise, so
+**the construction is not the problem; the method is.** With data-derived
+weights, Q1 is strongly biased at zero signal. Its direction depends on how
+the noise varies across echoes: negative in this simulation, positive in the
+motor-task data. In the simulator it rejects 18–29%. Cross-fitting the
+weights removes the bias, and the corrected SE brings both tests most of the
+way to calibrated (SD(z) 0.83–0.86, so still about 15% conservative).
+
+**Open questions before the full real-data run:**
+
+- Make cross-fitted weights and the corrected SE the defaults, then rerun
+  the harness's signal conditions to check that they don't break the
+  calibration found there. Cross-fitting halves T for each segment, which
+  matters most for short scans.
+- Find the remaining 15% conservatism at zero signal, or accept it.
+
+### New defaults: cross-fitted weights and the corrected SE (2026-11-22)
+
+`sim.bootstrap_tests` now defaults to `weight_mode="crossfit"`, and `*_se` is
+the corrected SE (`se_correction=True`); the plain SD of the draws is in
+`*_se_raw`. `sim.Condition(zero_signal=True)` sets every true beta to zero and
+keeps the noise level, and the harness has two such conditions (T = 200 and
+T = 100). The runner reports SD(z), mean(z), and rejection rates with both
+SEs. `real_null.py` defaults to cross-fitting, with `q*_z` using the corrected
+SE and `q*_zraw` the plain one.
+
+**Real-data null pilots with the new defaults** (3 shifts per run; rejection
+at α = 0.05):
+
+| Run | Voxels (stride 2), echoes, volumes, components | Q1 SD(z), mean(z) | Q2 SD(z) | Q1, Q2 rejection | Current `p_t2` / `p_s0` / `p_s0_gt_t2` |
+|---|---|---|---|---|---|
+| DIVA sub-Blossom EIRT run-1 | 10,946, 4, 300, 111 | 0.57, −0.32 | 0.65 | 0.000, 0.015 | 0.57 / 0.66 / 0.42 |
+| PAFIN sub-20463 rat PA run-01 | 22,383, 5, 363, 45 | 0.71, −0.35 | 0.77 | 0.015, 0.037 | 0.72 / 0.79 / 0.16 |
+
+With the plain SE, SD(z) was 0.47–0.53 throughout. Each shift took 5–7
+minutes, with a peak of about 11 GB. The PAFIN mixing matrix and T2\* map come
+from a local tedana run (`--seed 42`, default options) on that run's
+fMRIPrep echoes.
+
+- **The current p-values are unusable on real data.** They reject 16–79% of
+  components whose true betas are all zero.
+- **The proposed tests are conservative on real data, more than in the
+  simulator.** The corrected SE moves SD(z) from about 0.5 to 0.57–0.77, still
+  short of 1. Q1 also keeps a mean of about −0.3 even with cross-fitting.
+- These are 3 shifts of one run each, so the components are far from
+  independent; treat them as a pilot.
+
+### Run 3: harness with the new defaults (2026-11-22)
+
+All 23 conditions, 100 datasets each (1000 components), seed 8, with
+cross-fitted weights and the corrected SE. Rejection at α = 0.05.
+
+**Zero signal** (every true beta is zero):
+
+| Condition | Q1 SD(z), corrected / raw SE | Q1 mean(z) | Q1 rejection, corrected / raw | Q2 SD(z), corrected / raw | Q2 rejection, corrected / raw |
+|---|---|---|---|---|---|
+| zero signal (T = 200) | 0.92 / 0.67 | +0.05 | 0.023 / 0.001 | 0.85 / 0.59 | 0.025 / 0.004 |
+| zero signal, T = 100 | 0.94 / 0.70 | −0.09 | 0.037 / 0.005 | 0.89 / 0.62 | 0.039 / 0.009 |
+
+Cross-fitting removes the Q1 bias at zero signal in the simulator (mean(z)
+was about −1.6 with data weights). The corrected SE brings SD(z) from about
+0.67 to 0.92 (Q1) and from about 0.6 to 0.85–0.89 (Q2). The tests stay
+somewhat conservative but no longer almost never reject.
+
+**Conditions with signal.** In Q1 the corrected and raw SE are identical to
+three decimals, and in Q2 they differ by at most about 0.04 in SD(z), so the
+correction changes nothing where it shouldn't. Compared with the earlier runs
+(data weights):
+
+| Condition | Q1 SD(z), Run 3 / earlier | Q1 size, Run 3 / earlier | Q2 boundary size, Run 3 / earlier |
+|---|---|---|---|
+| white | 0.995 / 1.045 | 0.059 / 0.053 | |
+| smooth | 1.065 / 1.067 | 0.081 / 0.070 | |
+| smooth+echo | 1.058 / 1.048 | 0.069 / 0.073 | |
+| smooth+echo+AR0.4 | 1.080 / 1.006 | 0.074 / 0.060 | |
+| smooth+echo+AR0.7 | 1.021 / 1.013 | 0.057 / 0.058 | |
+| 3 echoes | 1.027 / 1.044 | 0.059 / 0.063 | |
+| short scan (T = 100) | 1.130 / 1.099 | 0.086 / 0.080 | |
+| tissue confound | 1.071 / 1.011 | 0.067 / 0.054 | |
+| DIVA TEs, null | 1.043 / 1.016 | 0.064 / 0.051 | |
+| motor TEs, null | 1.062 / 1.033 | 0.071 / 0.064 | |
+| Q2 boundary | | | 0.044 / 0.058 |
+| Q2 boundary, AR0.4 | | | 0.055 / 0.056 |
+| Q2 boundary, T = 100 | | | 0.061 / 0.065 |
+| Q2 boundary, tissue map (tissue control) | | | 0.049 / n/a |
+| DIVA TEs, Q2 boundary | | | 0.050 / 0.053 |
+| motor TEs, Q2 boundary | | | 0.062 / 0.056 |
+
+- Q2 is unchanged: boundary sizes are 0.044–0.062.
+- Q1 size rises slightly, from an average of about 0.062 to 0.069 across the
+  ten null conditions, and SD(z) by about 0.02. The runs use different seeds
+  and most differences are inside the Clopper–Pearson intervals, but the
+  direction is consistent (8 of 10). Cross-fitted weights are noisier, which
+  plausibly adds a little variance that the bootstrap doesn't see.
+- Power costs little: Q1 power 0.938 vs. 0.948 (power) and 0.932 vs. 0.941
+  (power, tissue map).
+
+**Verdict.** The new defaults fix the zero-signal failure in the simulator at
+a cost of about one point of Q1 size where there is signal. The real-data
+pilots remain more conservative (SD(z) 0.57–0.77, Q1 mean about −0.3) than
+the simulator's zero-signal conditions (0.85–0.94, mean ≈ 0), so the remaining gap
+is something the simulator doesn't reproduce.
+
+### Diagnosis: why the real-data null is more conservative (2026-11-22)
+
+The real-data pilots gave SD(z) 0.57–0.77 and a Q1 mean(z) of about −0.3,
+compared with 0.85–0.94 and about 0 in the simulator's zero-signal conditions.
+Scratchpad scripts `diag12.py`–`diag18.py` tested five explanations in turn.
+
+**Ruled out:**
+
+1. *Number of components.* The simulator uses 10 components; DIVA has 111
+   (with cross-fitting, 111 per half of 150 volumes). Sweeping C in the
+   simulator (T = 200, C = 10–75) keeps Q1 SD(z) at 0.89–1.05, though Q1
+   mean(z) drifts to −0.33 at C/(T/2) = 0.75. On DIVA, testing a random 10, 40,
+   or all 111 components gives the same Q1 SD(z) (0.62, 0.58, 0.59).
+2. *Projecting out many components before shifting.* In the simulator,
+   residuals of a 10-, 45- or 111-component fit, shifted and tested on 10
+   components, behave like raw noise (Q1 SD(z) 0.86–0.91).
+3. *The bootstrap's noise model.* On DIVA, the betas over all 299 circular shifts
+   give the null's actual distribution exactly (via FFT). The sieve_pc draws
+   match it: per-echo beta variances within 0–10%, cross-echo correlations
+   within 0.01, and the SDs of the quadratic forms (median ratio 1.005 for Q1,
+   1.06 for Q2).
+4. *Data-derived or cross-fitted weights.* With fixed weights from the
+   original run's ICA maps, which are independent of the null noise, DIVA's Q1
+   SD(z) is still 0.59 (data weights 0.65, cross-fitted 0.55; Q2 0.70, 0.81,
+   0.68).
+5. *A self term in the bilinear variance.* Removing each time point's own
+   contribution from Var\*L changed nothing (Q1 SD(z) 0.58). The null betas lie
+   outside the span of the resampled residuals, so there is no shared term to
+   remove. The code was reverted.
+
+**Cause: low effective rank of the quadratic forms.** The per-component
+estimate's spread across shifts is about half its SE (median ratio 0.52 for
+Q1). The Gaussian identities behind the corrected SE hold on average:
+Var q\* ≈ 2 tr(PΣPΣ) to within 0.75–1.17. But the plug-in bilinear variance
+Var\*L(β̂, η\*) ranges from 0.03 to 3.8 times its expectation across
+components. At zero signal both the estimate and its SE depend on the same few
+noise coordinates. A large estimate comes with a large SE, so z is squeezed
+into a bounded, left-shifted ratio.
+
+A toy model reproduces this. Let q = Σᵢ (xᵢ² − 1) over n_eff equal
+directions, with the harness's corrected SE:
+
+| n_eff | 1 | 2 | 3 | 5 | 10 | 30 | 100 | 1000 |
+|---|---|---|---|---|---|---|---|---|
+| SD(z) | 0.51 | 0.61 | 0.66 | 0.71 | 0.77 | 0.85 | 0.91 | 0.97 |
+| mean(z) | −0.20 | −0.19 | −0.17 | −0.15 | −0.13 | −0.09 | −0.06 | −0.02 |
+
+The full-model SSR's effective rank, 2 E[q\*]² / Var q\*, has a median of about
+25 (11.6–35.1) in the simulator's zero-signal condition and 3.0 (1.2–27.5) on
+DIVA. That puts the simulator at SD(z) ≈ 0.85 and DIVA at ≈ 0.65, as
+observed. Real noise is dominated by a few spatially extended patterns, and
+the weights concentrate on the ICA maps' peaks, so few directions carry the
+quadratic forms. The simulator's spatially independent noise, smoothed by only
+1.5 voxels, spreads them over many directions.
+
+**What this means.**
+
+- The zero-signal conservatism is a property of a plug-in SE for a quadratic
+  form near zero, not a defect of the bootstrap. Better noise modeling won't
+  remove it.
+- At zero signal it is safe: false positives are rarer than nominal. These are
+  components with no TE-dependent signal, so neither test can say anything
+  about them anyway.
+- The simulator's signal conditions were calibrated at n_eff ≈ 25. It is still
+  untested whether calibration holds at real-data n_eff ≈ 3 when there is
+  signal: at the Q1 null (D = 0 with β ≠ 0) and the Q2 boundary. With weak
+  signal, a low-rank SE could err in either direction. That needs a
+  semi-synthetic test: real shifted residuals plus planted components with a
+  known D = 0 or Δ = 0.
+
+## Full real-data null (2026-11-23)
+
+15 runs: motor run-1 for sub-01 to sub-08 (5 echoes, 200 volumes, 33–77
+components); DIVA, two tasks for each of Blossom, Bubbles and Buttercup (4
+echoes, 236–300 volumes, 48–111 components); PAFIN sub-20463 (5 echoes, 363
+volumes, 45 components; the only PAFIN subject with local data, other than the
+excluded sub-20188). Full-model residuals were circularly shifted in time, 5
+shifts per run, voxel stride 2, cross-fitted weights, corrected SE. Every true
+beta is zero, so every rejection is a false positive. 4,315 component tests.
+
+| | all | motor | DIVA | PAFIN |
+|---|---|---|---|---|
+| Q1 SD(z) (raw) | 0.73 (0.55) | 0.77 (0.58) | 0.68 (0.51) | 0.61 (0.46) |
+| Q1 mean(z) | −0.12 | −0.17 | −0.04 | −0.36 |
+| Q1 rejection, 0.05 | 0.006 | 0.008 | 0.005 | 0.000 |
+| Q2 SD(z) (raw) | 0.74 (0.53) | 0.75 (0.51) | 0.74 (0.54) | 0.68 (0.47) |
+| Q2 mean(z) | −0.17 | −0.13 | −0.22 | 0.00 |
+| Q2 rejection, 0.05 | 0.009 | 0.011 | 0.007 | 0.013 |
+| Rejections at 0.01 (Q1, Q2) | 0, 0 | 0, 0 | 0, 0 | 0, 0 |
+| Current `p_t2` rejection, 0.05 | 0.54 | 0.45 | 0.62 | 0.72 |
+| Current `p_s0` rejection, 0.05 | 0.66 | 0.74 | 0.57 | 0.74 |
+| Current `p_s0_gt_t2` rejection, 0.05 | 0.45 | 0.70 | 0.22 | 0.12 |
+
+Per run, Q1 SD(z) ranges 0.60–0.86 and Q2 SD(z) 0.68–0.81; the highest
+per-run rejection rate at 0.05 is 0.021 (Q2, Bubbles ses-03). No run is
+anticonservative. The pooled Clopper–Pearson intervals treat components of one
+run as independent and are too narrow, but the per-run spread shows the
+conclusion does not hinge on one run.
+
+**Reading.**
+
+- The new tests hold size on real noise in all three datasets: false
+  positives at 0.05 are 0.5–1.3%, at 0.01 none. They are conservative at zero
+  signal, as the low-effective-rank diagnosis predicts (SD(z) 0.6–0.8).
+- The current permutation p-values are not valid on this null: 45–74% of
+  pure-noise components are called significant at 0.05, and `p_s0_gt_t2`
+  ranges from 4% to 99% of components depending on the run. They cannot be
+  read as p-values.
+- Open: calibration with signal at real-data n_eff (the semi-synthetic test
+  above). This run says nothing about power or about size at the Q1 null with
+  nonzero betas.
+
+## Semi-synthetic test: real noise plus planted signal (2026-11-23)
+
+`calibration/semi_synth.py`. The same 15 runs as the full real-data null, 2
+circular shifts of the full-model residuals each, cross-fitted weights,
+corrected SE. For every component of a run, new betas are planted on the real
+mixing matrix. Their amplitude maps are the run's own echo-averaged component
+maps (with 30% voxelwise jitter for the S0 and T2\* parts), rescaled to the real
+maps' norm times a level: 1.0 (real strength) or 0.3 (weak). The weights
+therefore concentrate where the real ones do, and the noise keeps its low
+effective rank. Two conditions, built as in `sim.simulate`:
+
+- `q1_null`: local-T2\* profiles with D = 0 exactly under the true-beta
+  weights. Q2's true gain is positive, so this also gives Q2's power.
+- `q2_boundary`: a mix of local- and control-map profiles with Δ = 0 exactly
+  under the true-beta weights. D is not 0.
+
+The tests use cross-fitted weights estimated from the data, so the conditional
+truth (planted betas, observed weights) is near zero rather than exactly zero.
+At real strength, |D_true| / SE has a median of 0.03 at the Q1 null (90% within
+±0.17), and |Δ_true| / SE a median of 0.01 at the Q2 boundary (all within
+±0.39). Coverage of the conditional truth is exact regardless; the rejection
+rates below are therefore *approximate* sizes. Keeping only components with
+|truth| / SE < 0.25 gives the same rates (Q1 0.032 instead of 0.037; Q2
+unchanged).
+
+Each condition and level has 1,726 component tests (DIVA 796, motor 840, PAFIN
+90) from 15 runs × 2 shifts. Components within a run share noise, so the 95%
+intervals are bootstraps over runs (2,000 resamples).
+
+| | Q1 null, 1.0 | Q1 null, 0.3 | Q2 boundary, 1.0 | Q2 boundary, 0.3 |
+|---|---|---|---|---|
+| Q1 SD(z) (raw) | 0.91 (0.72) | 0.77 (0.58) | 0.93 (0.73) | 0.77 (0.58) |
+| Q1 mean(z) | −0.21 | −0.17 | −0.20 | −0.17 |
+| Q1 coverage | 0.964 [0.947, 0.978] | 0.984 [0.975, 0.992] | 0.962 [0.949, 0.972] | 0.986 [0.977, 0.993] |
+| Q1 reject D = 0, 0.05 | **0.037** [0.023, 0.054] (approx. size) | **0.014** [0.008, 0.024] (approx. size) | 0.375 | 0.049 |
+| Q2 SD(z) (raw) | 0.85 (0.64) | 0.76 (0.54) | 0.84 (0.64) | 0.75 (0.54) |
+| Q2 coverage | 0.974 [0.965, 0.982] | 0.990 [0.984, 0.995] | 0.977 [0.965, 0.986] | 0.988 [0.982, 0.993] |
+| Q2 reject, all components, 0.05 | – | – | **0.017** [0.010, 0.025] (approx. size) | **0.016** [0.009, 0.024] (approx. size) |
+| Q2 power (Δ > 0), 0.05 | **0.203** [0.130, 0.293] | **0.032** [0.018, 0.050] | – | – |
+| Current `p_s0_gt_t2` ≤ 0.05 | 0.128 | 0.316 | 0.233 | 0.307 |
+| Current `p_t2` ≤ 0.05 | 0.966 | 0.731 | 0.917 | 0.685 |
+
+By dataset (no run-level intervals; PAFIN is one run):
+
+- Q1 approximate size at real strength: DIVA 0.030, motor 0.040, PAFIN 0.067.
+- Q2 power at real strength: DIVA 0.19, motor 0.18, PAFIN 0.52 (one run, so
+  not a dataset-level estimate).
+- Current `p_s0_gt_t2` at the Q1 null, real strength: DIVA 0.05, PAFIN 0.04,
+  motor 0.21; weak: motor 0.52.
+- Per-run SD(z) at real strength: Q1 0.63–1.13, Q2 0.53–1.05. No run is
+  clearly anticonservative; the highest per-run Q1 SD(z), 1.13 (Buttercup
+  ses-02), comes from about 100 tests.
+
+**Limits of the design.**
+
+- "Level 1.0" is only roughly real strength. The planted amplitude maps are
+  the run's *estimated* echo-averaged betas, which include estimation noise,
+  so their norms overstate the latent signal somewhat. This does not affect
+  calibration, which is judged against the planted betas, but the power
+  figures are at an approximately real, not exactly real, signal level.
+- The planted maps and the noise come from the same run, so the noise is not
+  independent of the planted signal's spatial pattern. Circular shifting
+  breaks their temporal alignment but not this spatial overlap.
+
+**Reading.**
+
+- **Q1 holds (approximate) size with signal at real-data noise structure:**
+  3.7% [2.3, 5.4] at real strength and 1.4% when weak, with coverage of
+  96–99%. The conservatism weakens as signal grows (SD(z) 0.77 → 0.91),
+  consistent with the low-effective-rank explanation, and never turns into
+  excess rejection. The pilot's positive mean(z) (+0.35, one run) did not
+  hold up: the pooled mean is about −0.2.
+- **Q2 holds (approximate) size** (1.6–1.7% at the boundary) **but has little
+  power**: 20% [13, 29] of components whose echo profiles truly follow the
+  local T2\* map are detected at real strength, and 3% when weak.
+- **The current p-values fail here too.** `p_s0_gt_t2` rejects 13–32% of
+  components at the Q1 null (motor up to 52%), and `p_t2` rejects 69–92% at
+  the Q2 boundary.
+- Not measured: Q1's power in a designed condition. The `q2_boundary`
+  rejections of D = 0 (37.5% at real strength) depend on randomly drawn
+  S0/T2\* balances, not on a controlled effect size.
+
+## Q1 versus kappa/rho against manual labels (2026-11-23)
+
+Reference standard: the motor dataset authors' manual accept/reject labels
+(ds004662 `derivatives/manual_ica/task-handgrasp_ica-classification.xlsx`) for
+their own ICA decompositions, 16 runs (run-1 and run-2 of sub-01 to sub-08),
+693 components, 129 accepted. kappa, rho, and tedana's classification (baseline
+tree) come from tedana run on the authors' mixing matrices
+(`ds007661-kapparho-heldout/.../source-authors_weight-optcom_mean`). Q1 and Q2
+were computed once on the real data with the same mixing matrices
+(`calibration/real_q1.py`: stride 2, cross-fitted weights, corrected SE, 199
+draws). AUCs have run-level (cluster) bootstrap intervals.
+
+| Score (higher = more BOLD-like) | AUC, manual accept vs. reject |
+|---|---|
+| kappa | 0.83 [0.79, 0.88] |
+| −rho | 0.88 [0.85, 0.90] |
+| kappa − rho | 0.89 [0.86, 0.92] |
+| log(kappa / rho) | **0.91** [0.88, 0.93] |
+| Q1, −z (T2\*-like positive) | **0.64** [0.59, 0.69] |
+| Q1, −D (raw bias-corrected contrast) | 0.54 |
+| Q1 Shapley T2\* fraction (defined for 114) | 0.76 [0.57, 0.90] |
+| Q2 z | 0.68 [0.62, 0.73] |
+
+| Decision rule | Accepted | Sensitivity | Specificity | Balanced accuracy |
+|---|---|---|---|---|
+| tedana (baseline tree) | 422 | 0.977 | 0.475 | 0.726 |
+| Q1: accept if T2\*-like (z < −1.96) | 73 | 0.256 | 0.929 | 0.592 |
+| Q1: accept unless S0-like (z ≤ 1.96) | 629 | 0.946 | 0.101 | 0.523 |
+| Q1: accept if D < 0 | 352 | 0.667 | 0.528 | 0.598 |
+| tedana and not S0-like | 406 | 0.922 | 0.491 | 0.707 |
+
+- Q1 reaches |z| > 1.96 for only 20% of components; 86 of the 126 components
+  that tedana and the raters both accept are "unclear". Of tedana's 296
+  manually rejected acceptances, Q1 calls 9 S0-like and 28 T2\*-like.
+- The gap is not only power. Split at the median variance explained, Q1's AUC
+  is 0.65 in both halves while log(kappa/rho)'s is 0.92, and the raw contrast
+  D is near chance (0.54). Spearman ρ between Q1's z and log(kappa/rho) is
+  0.27.
+- Task-flagged components (11): Q1 calls 3 T2\*-like, 8 unclear.
+  Motion-flagged (303): 13 S0-like, 29 T2\*-like, 261 unclear.
+
+**Caveats.** The labels are not a pure S0-versus-T2\* reference: raters also
+reject BOLD-like physiological and vascular noise, which Q1 is not meant to
+catch. The raters probably saw tedana's kappa/rho when labeling (not confirmed
+from the dataset's files), which would favor kappa/rho. One dataset, 5 echoes.
+
+**Reading.** As defined, Q1 is a valid test but a poor classifier: it ranks
+components far worse than kappa/rho, including log(kappa/rho), which is a
+contrast of the same two models. A likely cause is the scaling: D weights each
+voxel's SSR by the squared echo-mean beta, so it grows with the fourth power of
+amplitude and is dominated by a few voxels, while kappa and rho are per-voxel
+fit ratios (scale-free) averaged with normalized map weights.
+
+### Which part of the contrast matters (point estimates)
+
+Scratchpad `normq1.py` / `auc_norm.py`, same 693 components. For each
+component, from per-voxel echo betas b (fit on the authors' mixing, voxel
+stride 2, no adaptive echo mask), with S0 and T2\* one-regressor models:
+
+- **Weights** (the rows' three columns): β² = (echo-mean beta)², as Q1 uses;
+  t² = squared residual-variance t-statistic in the optimally combined data;
+  tedana = `dependence.calculate_weights` (standardized parameter estimates of
+  the optimally combined data) squared, the weights tedana's kappa/rho use.
+- **Per-voxel scaling** (the rows): raw D; D / Σw; the scale-free contrast
+  (SSR_T2 − SSR_S0) / ||b||²; the weighted mean of log(F_T2 / F_S0); and
+  log(weighted-mean F_T2 / weighted-mean F_S0), i.e. log(kappa/rho) recomputed.
+- **Bases**: from the T2\* map (as Q1 uses), or from the mean signal (tedana's).
+
+Replica check, with mean-signal bases and tedana's weights: Spearman 0.99
+(kappa), 0.98 (rho), and 0.99 (log kappa/rho) with tedana's stored values.
+
+| Score, T2\*-map bases | β² weights | t² weights | tedana weights |
+|---|---|---|---|
+| −D | 0.52 | 0.66 | 0.63 |
+| −D / Σw | 0.53 | 0.66 | 0.64 |
+| (SSR_T2 − SSR_S0) / ‖b‖², weighted mean | 0.70 | 0.83 | 0.83 [0.80, 0.87] |
+| log(F_T2 / F_S0), weighted mean | 0.71 | 0.87 | 0.86 [0.83, 0.89] |
+| log(weighted F_T2 / weighted F_S0) | 0.71 | 0.92 | 0.91 [0.89, 0.94] |
+
+Mean-signal bases add 0.00–0.03 to every cell. For reference, the stored
+log(kappa/rho) is 0.91 and Q1's bootstrap z is 0.64.
+
+- Both ingredients matter. Noise-normalized weights (t² or tedana's) raise
+  every normalized score by about 0.12–0.21 over β². Per-voxel normalization
+  raises the AUC from about 0.65 (raw D) to 0.83–0.87 with the same weights.
+- Only the kappa/rho form, log of the ratio of weighted mean F values,
+  reaches 0.91–0.92. That is kappa/rho recomputed with T2\*-map bases, not a
+  normalized D; the scale-free per-voxel contrast reaches 0.83, and the mean
+  log F ratio 0.86–0.87.
+- T2\*-map versus mean-signal bases makes little difference *within this
+  replica*. The replica omits tedana's adaptive echo mask and uses a voxel
+  subset, so this is not a statement about tedana's exact scores.
+
+**Limits.** These are full-run point estimates with data-derived weights: no
+cross-fitting, no bias correction, no SE. They show how alternative contrasts
+would rank components, not that a modified Q1 test would stay calibrated. The
+normalized scores are ratios rather than quadratic forms, so the bias
+correction and corrected SE of `sim.bootstrap_tests` would have to be reworked
+and recalibrated before any of them could replace Q1's test. The labels'
+caveats above apply here too.
