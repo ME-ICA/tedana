@@ -1360,8 +1360,13 @@ Given frozen ω, D_ω is a quadratic form with fixed weights, the class that
 - **Independent halves.** The two halves are treated as independent. Under
   AR noise they are correlated across the split for a few volumes. The
   current cross-fitted Q1 has the same structure and passed AR 0.4 and 0.7,
-  the real-data null, and the semi-synthetic test. To remove the issue at
-  little cost, leave a gap of g = 5 volumes at the split out of both halves.
+  the real-data null, and the semi-synthetic test. To reduce the dependence
+  at little cost, leave a gap of g = 5 volumes at the split out of both
+  halves. The gap does not remove it: at AR(1) ρ = 0.7 the samples on either
+  side of the gap still correlate at ρ⁶ ≈ 0.12. Only the few volumes nearest
+  the split are affected, and each half's weights depend on the whole half,
+  so the residual dependence should be small; V1 checks this empirically
+  (AR 0.7), and V2 on real data.
 
 ### Proposed test
 
@@ -1599,7 +1604,9 @@ a C sweep at fixed dof (C = 10, 30, 60 at 60 dof, by varying T). If (a) and
 ### V1 diagnostic (2026-11-23): the shortfall is in the bootstrap, not ω
 
 `run_v1.py --diagnostic` (AR 0.4, about 600 components per condition) and two
-scratchpad checks, `beta_var_check.py` and `d_var_check.py`.
+scratchpad checks, `beta_var_check.py` and `d_var_check.py`. The two checks
+are throwaway scripts that are not in the repository, so their numbers below
+are recorded results, not reproducible from this checkout.
 
 **Weights do not explain it.** Component sweep at 60 residual dof per half,
 SD(z) / D coverage:
@@ -1637,7 +1644,7 @@ noise-by-noise SE correction barely matters here. The bootstrap variance of D
 itself is too small, although every beta's variance is right. So the
 covariance *across* voxels and echoes is too small in the draws.
 
-**Likely cause: per-voxel AR fits.** Each voxel-echo series gets its own
+**Candidate cause: per-voxel AR fits.** Each voxel-echo series gets its own
 fitted AR filter, and the estimation errors differ between neighboring voxels,
 so the recolored draws are less correlated across voxels than the spatially
 smooth real noise. Pooling the AR coefficients within each echo
@@ -1653,6 +1660,13 @@ What remains at short T is not explained (AR estimation bias in short series
 is one candidate). Each column is one simulated dataset, so these are
 indications, not estimates with intervals.
 
+This does not isolate the cause. Pooling changes the AR filters and, through
+them, the innovations and their rescaling, so it cannot separate coefficient
+heterogeneity between neighboring voxels from an AR-order misfit or from the
+leverage-adjustment and innovation-rescaling steps. Pooling also still fits a
+separate filter for each echo, so it does not show that cross-echo
+covariance is restored. Varying those steps one at a time would isolate it.
+
 **Implications.**
 
 - Fixing the bootstrap, not adding a dof rule, is the next step. It applies
@@ -1664,3 +1678,49 @@ indications, not estimates with intervals.
   shows.
 - The minimum-dof rule stays in the design, but d_min is now set after the
   bootstrap is fixed.
+
+### V1 with pooled AR (2026-11-24): passes at 60 dof per half
+
+`run_v1.py --ar-pool`: the same conditions, seed and settings as the
+per-voxel V1 run, so the same datasets, with the bootstrap's AR coefficients
+pooled within each echo. Run before the Codex fixes to the gate and the
+covariance divisor, which do not change D or its SE.
+
+Pooling improves SD(z) and D coverage in every condition, and lowers the
+rejection rate slightly. The dof sweep, SD(z) / D coverage, per-voxel →
+pooled:
+
+| dof per half | AR 0.4 | AR 0.7 |
+|---|---|---|
+| 10 | 1.20 / 0.91 → 0.99 / 0.94 | 1.41 / 0.85 → 1.13 / 0.91 |
+| 20 | 1.29 / 0.90 → 1.18 / 0.91 | 1.33 / 0.88 → 1.16 / 0.92 |
+| 40 | 1.21 / 0.91 → **1.05 / 0.93** | 1.33 / 0.88 → 1.15 / 0.92 |
+| 60 | 1.16 / 0.91 → **1.07 / 0.94** | 1.23 / 0.89 → **1.09 / 0.94** |
+| 100 | 1.10 / 0.93 → **1.08 / 0.93** | 0.99 / 0.96 → **0.96 / 0.97** |
+
+Bold cells pass. The smallest swept dof that passes at both AR levels is 60,
+so **d_min = 60** with pooled AR. That is also where V0's top-half sign
+agreement reached 0.99. The 10-dof AR 0.4 cell (0.99) is out of line with 20
+dof (1.18); with 112 components and 6 datasets it is likely noise.
+
+With 10 components, pooling moves T = 100, mixed profiles, ratio 2.0 at 3
+echoes, and ratio 2.0 at T = 100 to pass. Three conditions still fail:
+
+- 3 echoes: SD(z) 1.07, D coverage 0.928 (interval 0.910–0.947);
+- ratio 3.0: SD(z) 1.07, D coverage 0.927 (0.907–0.947);
+- zero signal: SD(z) 0.78, coverage 0.997, conservative as before.
+
+The first two miss the 0.93 threshold narrowly and their intervals include
+it, so they are not clear failures. Power with pooled AR is 0.69, 0.84, 0.94
+and 0.99 at ratios 1.25, 1.5, 2.0 and 3.0, essentially unchanged.
+
+Caveats:
+
+- The simulator's AR is homogeneous within echo, which is the case pooling
+  assumes. This result says nothing about tissue-dependent AR; V2 on real data
+  is the test.
+- At 60–100 dof, SD(z) is still 1.07–1.09 at AR 0.4, so the remaining
+  shortfall is about 7–9% in SE. The cause is still open (see the
+  diagnostic's caveats).
+- d_min = 60 is strict: at 200 volumes and a 5-volume gap it allows at most
+  37 components.

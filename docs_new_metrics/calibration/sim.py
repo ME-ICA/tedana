@@ -1031,13 +1031,16 @@ def bootstrap_tests(
     # clipped to [-1, 1] so the corrected covariance matrix stays valid.
 
     def corrected_cov(a, b):
-        raw = np.mean((draws[a] - draws[a].mean(0)) * (draws[b] - draws[b].mean(0)), axis=0)
-        nse = np.mean((noise[a] - noise[a].mean(0)) * (noise[b] - noise[b].mean(0)), axis=0)
-        return raw - 2 * nse
+        # ddof=1, to match the variances.
+        n_draws, n_noise = draws[a].shape[0], noise[a].shape[0]
+        raw = np.sum((draws[a] - draws[a].mean(0)) * (draws[b] - draws[b].mean(0)), axis=0)
+        nse = np.sum((noise[a] - noise[a].mean(0)) * (noise[b] - noise[b].mean(0)), axis=0)
+        return raw / (n_draws - 1) - 2 * nse / (n_noise - 1)
 
     v_d, v_m = out["d_se"] ** 2, out["m_se"] ** 2
     c_dm = np.clip(corrected_cov("d", "m"), -np.sqrt(v_d * v_m), np.sqrt(v_d * v_m))
-    gate = out["m"] >= gate_z * out["m_se"]
+    # M / SE(M) >= gate_z, which is undefined (and must fail) when SE(M) = 0.
+    gate = (out["m_se"] > 0) & (out["m"] >= gate_z * out["m_se"])
     out["dm_cov"] = c_dm
     out["delta_gate"] = gate
     out["delta"] = np.where(gate, -out["d"] / out["m"], np.nan)
