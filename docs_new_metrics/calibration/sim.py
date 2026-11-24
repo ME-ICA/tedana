@@ -26,6 +26,8 @@ import numpy as np
 from scipy import optimize
 from scipy.ndimage import gaussian_filter
 
+from tedana.metrics import dependence
+
 TES = np.array([0.0142, 0.03893, 0.06366, 0.08839, 0.11312])
 
 
@@ -48,6 +50,9 @@ class Condition:
     # ``tissue``) so that each component's true Q2 gain is exactly 0.
     q2_profile: str = "independent"
     q1_null: bool = True  # if True, each component's true S0-vs-T2* contrast is exactly 0
+    # With ``q1_null``, multiply the null-crossing T2* scale by this: 1 is the exact
+    # null; > 1 makes every component more T2*-like by a controlled amount.
+    q1_ratio: float = 1.0
     snr: float = 1.0
     # If True, every true beta is zero (the noise level is kept), as in the
     # real-data residual null.
@@ -175,7 +180,7 @@ def simulate(cond, rng):
             # With mismatched profile and map T2*, some amplitude draws have no exact
             # null crossing; redraw those.
             if np.sign(contrast(1e-3)) != np.sign(contrast(1e3)):
-                scale = optimize.brentq(contrast, 1e-3, 1e3)
+                scale = cond.q1_ratio * optimize.brentq(contrast, 1e-3, 1e3)
                 break
         else:
             raise RuntimeError("Could not draw a component with an exact Q1 null.")
@@ -275,6 +280,65 @@ def weights_from_betas(betas):
     return betas.mean(axis=1) ** 2
 
 
+def omega_weights(data, mixing, t2s_map, tes, kind="kr"):
+    """Voxel weights of the kappa/rho-form contrast, from one segment's data alone.
+
+    ``w`` is tedana's map weight squared: ``calculate_weights`` of the optimally
+    combined data (T2*-weighted echo average with ``t2s_map``) on the mixing
+    matrix. With single-basis fits of the echo betas ``b`` on the T2* map's bases,
+    ``SSE_k = ||b||^2 - SSR_k``, floored at ``||b||^2 (E - 1) / (500 + E - 1)``
+    (tedana's F cap of 500).
+
+    - ``kind="kr"``: ``omega = (E - 1) w ||b||^2 / (SSE_T2 SSE_S0)``, so that
+      ``sum omega (SSR_T2 - SSR_S0) / sum w`` is kappa - rho with uncapped F.
+    - ``kind="c"``: ``omega = w / ||b||^2`` (scale-free).
+
+    Returns
+    -------
+    (V, C) array
+    """
+    data = data - data.mean(axis=2, keepdims=True)
+    mixing = mixing - mixing.mean(axis=0)
+    n_echo = len(tes)
+    w_oc = tes[None, :] * np.exp(-tes[None, :] / t2s_map[:, None])
+    w_oc = w_oc / w_oc.sum(axis=1, keepdims=True)
+    optcom = np.einsum("ve,vet->vt", w_oc, data)
+    w = dependence.calculate_weights(data_optcom=optcom, mixing=mixing) ** 2
+    betas = fit_full_model(data, mixing)[0]
+    alpha = np.sum(betas**2, axis=1)
+    if kind == "c":
+        return w / alpha
+
+    if kind != "kr":
+        raise ValueError(f"Unknown kind: {kind}")
+
+    ops = projection_ops(*bases(t2s_map, tes))
+    ssr0 = np.einsum("vec,vef,vfc->vc", betas, ops["s0"], betas, optimize=True)
+    ssr2 = np.einsum("vec,vef,vfc->vc", betas, ops["t2"], betas, optimize=True)
+    floor = alpha * (n_echo - 1) / (500 + n_echo - 1)
+    sse0 = np.maximum(alpha - ssr0, floor)
+    sse2 = np.maximum(alpha - ssr2, floor)
+    return (n_echo - 1) * w * alpha / (sse2 * sse0)
+
+
+def fieller(num, den, v_num, v_den, cov, z):
+    """Fieller interval for ``num / den``, elementwise.
+
+    Returns (lo, hi), NaN where the interval is unbounded (``den`` is not
+    significantly nonzero at ``z``).
+    """
+    a = den**2 - z**2 * v_den
+    b = num * den - z**2 * cov
+    c = num**2 - z**2 * v_num
+    disc = b**2 - a * c
+    ok = (a > 0) & (disc >= 0)
+    root = np.sqrt(np.where(ok, disc, 0.0))
+    a_safe = np.where(ok, a, 1.0)
+    lo = np.where(ok, (b - root) / a_safe, np.nan)
+    hi = np.where(ok, (b + root) / a_safe, np.nan)
+    return lo, hi
+
+
 def projection_ops(phi_s0, phi_t2):
     """Projection matrices (V, E, E) for the S0-only, T2*-only, and full models.
 
@@ -329,6 +393,8 @@ def estimands(ssr, ssr_controls):
     """Map weighted SSRs to the Q1 and Q2 estimands (all per component)."""
     out = {
         "d": ssr["s0"] - ssr["t2"],
+        # Denominator of the normalized contrast delta = -d / m.
+        "m": ssr["s0"] + ssr["t2"],
         # Two-predictor Shapley (LMG) contribution of the T2* basis.
         "share_t2": 0.5 * (ssr["t2"] + ssr["full"] - ssr["s0"]),
         "full": ssr["full"],
@@ -789,6 +855,9 @@ def bootstrap_tests(
     studentized=False,
     comp_chunk=None,
     se_correction=True,
+    weight_fn=None,
+    gap=0,
+    gate_z=3.0,
 ):
     """Conditional residual bootstrap for the Q1 and Q2 estimands.
 
@@ -838,6 +907,16 @@ def bootstrap_tests(
     se_correction : bool
         Report the SE with the noise-by-noise term corrected as ``*_se`` (the
         default); the plain SD of the draws is always in ``*_se_raw``.
+    weight_fn : callable or None
+        ``weight_fn(data, mixing, t2s_map, tes) -> (V, C)`` weights from one
+        segment (or the whole run, for ``"data"``). Default: ``weights_from_betas``
+        of the segment's betas. ``omega_weights`` gives the kappa/rho-form weights.
+    gap : int
+        For ``"crossfit"`` and ``"split"``, drop this many volumes at the split,
+        so that the halves' noise is less correlated across the boundary.
+    gate_z : float
+        ``delta`` (= -d / m) and its Fieller interval are reported only where the
+        bias-corrected m is at least ``gate_z`` corrected SEs above zero.
 
     Returns
     -------
@@ -851,21 +930,28 @@ def bootstrap_tests(
         linear in the weights, so for ``"crossfit"`` these are the average of the
         two halves' weights.
     """
-    n_t = mixing.shape[0]
+    n_t, n_c = mixing.shape
     ops = projection_ops(*bases(t2s_map, tes))
     ops_controls = {name: projection_ops(*bases(c, tes)) for name, c in controls.items()}
+    if weight_fn is None:
+
+        def weight_fn(seg_data, seg_mixing, *_):  # noqa: U101
+            return weights_from_betas(fit_full_model(seg_data, seg_mixing)[0])
 
     if weight_mode in ("data", "given"):
         if weight_mode == "data":
-            weights = weights_from_betas(fit_full_model(data, mixing)[0])
+            weights = weight_fn(data, mixing, t2s_map, tes)
 
         segments = [(slice(0, n_t), weights)]
         truth_weights = weights
+        dof = n_t - n_c
     else:
         half = n_t // 2
-        first, second = slice(0, half), slice(half, n_t)
-        w_first = weights_from_betas(fit_full_model(data[:, :, first], mixing[first])[0])
-        w_second = weights_from_betas(fit_full_model(data[:, :, second], mixing[second])[0])
+        lo, hi = half - gap // 2, half + gap - gap // 2
+        first, second = slice(0, lo), slice(hi, n_t)
+        dof = min(lo, n_t - hi) - n_c
+        w_first = weight_fn(data[:, :, first], mixing[first], t2s_map, tes)
+        w_second = weight_fn(data[:, :, second], mixing[second], t2s_map, tes)
         if weight_mode == "crossfit":
             segments = [(second, w_first), (first, w_second)]
             truth_weights = (w_first + w_second) / 2
@@ -939,6 +1025,27 @@ def bootstrap_tests(
     full_z = full / draws["full"].std(axis=0, ddof=1)
     out["frac_t2"] = np.where(full_z >= frac_min_z, share / full, np.nan)
     out["frac_se"] = np.where(full_z >= frac_min_z, frac_draws.std(axis=0, ddof=1), np.nan)
+    # Normalized contrast delta = N / M with N = -d, from the bias-corrected
+    # estimates. The covariance of (d, m) gets the same noise-by-noise correction
+    # as the variances (Cov(draws) - 2 Cov(noise draws)), with the correlation
+    # clipped to [-1, 1] so the corrected covariance matrix stays valid.
+
+    def corrected_cov(a, b):
+        raw = np.mean((draws[a] - draws[a].mean(0)) * (draws[b] - draws[b].mean(0)), axis=0)
+        nse = np.mean((noise[a] - noise[a].mean(0)) * (noise[b] - noise[b].mean(0)), axis=0)
+        return raw - 2 * nse
+
+    v_d, v_m = out["d_se"] ** 2, out["m_se"] ** 2
+    c_dm = np.clip(corrected_cov("d", "m"), -np.sqrt(v_d * v_m), np.sqrt(v_d * v_m))
+    gate = out["m"] >= gate_z * out["m_se"]
+    out["dm_cov"] = c_dm
+    out["delta_gate"] = gate
+    out["delta"] = np.where(gate, -out["d"] / out["m"], np.nan)
+    z95 = 1.959963984540054
+    lo_f, hi_f = fieller(-out["d"], out["m"], v_d, v_m, -c_dm, z95)
+    out["delta_lo"] = np.where(gate, lo_f, np.nan)
+    out["delta_hi"] = np.where(gate, hi_f, np.nan)
+    out["dof"] = np.full(n_c, dof)
     out["weights"] = truth_weights
     return out
 

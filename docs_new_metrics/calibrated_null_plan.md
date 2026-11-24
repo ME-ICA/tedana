@@ -1308,3 +1308,359 @@ normalized scores are ratios rather than quadratic forms, so the bias
 correction and corrected SE of `sim.bootstrap_tests` would have to be reworked
 and recalibrated before any of them could replace Q1's test. The labels'
 caveats above apply here too.
+
+## Design: a calibrated, normalized Q1 (2026-11-23, revised after review)
+
+### The kappa/rho-form contrast
+
+For one voxel with E usable echoes, echo betas b, and one-regressor S0 and
+T2\* models, let F_k = (E − 1) SSR_k / SSE_k with SSE_k = ‖b‖² − SSR_k. Then,
+for *uncapped* F computed from the *same* b,
+
+    F_T2 − F_S0 = (E − 1) ‖b‖² (SSR_T2 − SSR_S0) / (SSE_T2 · SSE_S0).
+
+Averaging with weights w,
+
+    Σ w (F_T2 − F_S0) / Σw = 1/Σw · Σ_v ω_v (SSR_T2,v − SSR_S0,v),
+    ω_v = (E_v − 1) w_v ‖b_v‖² / (SSE_T2,v · SSE_S0,v).
+
+This is a contrast of the kappa/rho *form*, not tedana's kappa and rho
+exactly:
+
+- tedana caps each F at 500. Flooring the SSEs instead (as `normq1.py` does)
+  is a different functional, not an algebraic equivalent; the identity is
+  exact only where no cap or floor is active.
+- tedana's bases are the mean signal and TE × mean signal, and E_v is the
+  voxel's adaptive-mask echo count (`calculate_f_maps`). The design uses
+  T2\*-map bases, and the harness uses all echoes.
+
+In the full-run point estimates (tedana weights, T2\*-map bases, SSE floor),
+the weighted form has Spearman 1.000 with kappa − rho computed the same way,
+but differs from it by up to 2.4 in absolute value where the floor is active.
+How often the floor is active is measured in V0.
+
+### What a cross-fitted test tests
+
+With ω from one half of the run and the SSRs from the other, the coefficient
+and the contrast come from *different* betas. So D_ω = Σ ω (SSR_S0 − SSR_T2)
+= 0 is not "kappa = rho" for either half, or for the full run. It is a
+frozen-weight surrogate whose weights have the kappa/rho form. What justifies
+it is empirical: its sign should agree with the full-run kappa/rho-form
+contrast for nearly all components with a clear effect (measured in V0).
+
+Given frozen ω, D_ω is a quadratic form with fixed weights, the class that
+`sim.bootstrap_tests` handles. Two assumptions carry over from the current Q1:
+
+- **Gaussian fourth moments.** The corrected SE uses Var q(η) = 2 tr((AΣ)²)
+  for the noise-only quadratic form, which holds for Gaussian noise. (The
+  comment in `sim.bootstrap_tests` says "sign-symmetric", but the
+  derivation needs Gaussian fourth moments.) This has been checked
+  empirically for the current Q1, not proved, and must be rechecked for the
+  new weights.
+- **Independent halves.** The two halves are treated as independent. Under
+  AR noise they are correlated across the split for a few volumes. The
+  current cross-fitted Q1 has the same structure and passed AR 0.4 and 0.7,
+  the real-data null, and the semi-synthetic test. To remove the issue at
+  little cost, leave a gap of g = 5 volumes at the split out of both halves.
+
+### Proposed test
+
+The weights and bases below were chosen *after* comparing variants on the
+motor labels (previous section), so they are not prespecified in any useful
+sense. Fixing them now only stops further tuning on those labels.
+
+- **Weights.** ω_v as above, with w_v = (`calculate_weights` of the optimally
+  combined data)², T2\*-map bases, E_v = all echoes for now, and SSE_k floored
+  at ‖b‖² (E − 1) / (500 + E − 1). Each half's ω is computed from that half
+  alone and applied to the other half, with the gap above.
+- **Test.** The bias-corrected D_ω with the corrected SE and a two-sided z, as
+  for the current Q1.
+- **Minimum data.** Not estimable when either half has fewer than d_min
+  residual dof (half length − components); d_min is set in V1 (see the V0
+  decision below).
+- **Effect size, for ranking.** δ = N_c / M_c, with N = Σω(SSR_T2 − SSR_S0) =
+  −D_ω and M = Σω(SSR_T2 + SSR_S0), each bias-corrected (subscript c) and
+  averaged over the two halves. The raw ratio lies in [−1, 1]; after bias
+  correction δ need not, and M_c can be ≤ 0.
+  - **Gate.** δ is reported only when M_c / SE(M_c) ≥ 3, the threshold
+    `frac_t2` already uses; otherwise it is missing. Missing values are
+    counted, and ranked last, in V4.
+  - **Covariance.** The corrected covariance of (N, M) is Cov(draws) −
+    2 Cov(noise-only draws), under the same Gaussian fourth-moment assumption
+    (Cov(q_i, q_j) = 2 tr(A_i Σ A_j Σ)). It need not be positive
+    semidefinite, so each variance gets the scalar floor (Var_c ≥ Var q(η)),
+    and the correlation is clipped to [−1, 1].
+  - **Interval.** Fieller's interval for the ratio, from the corrected
+    covariance. A delta-method interval is not used, because it is
+    unreliable when M_c is only a few SEs from zero. Coverage is required
+    *conditional on the gate*.
+- **Secondary.** ω_v = w_v / ‖b_v‖² (scale-free), reported alongside, not
+  used for decisions.
+
+### Validation, with pass criteria
+
+Each pass criterion must hold separately in every stratum: 3, 4 and 5 echoes,
+and full scans versus short scans (about 100 volumes per half). A pooled pass
+does not count.
+
+| Step | What | Pass |
+|---|---|---|
+| V0 | Cross-fitted point estimates on the 693 motor components | The sign of the cross-fitted D_ω agrees with the full-run kappa/rho-form contrast for ≥ 95% of the components in the top half of full-run \|kappa − rho\|; AUC ≥ 0.88. Also reports floor and cap frequency, and the largest single voxel's share of Σω. It reuses the selection labels, so it can only reject the design, not support it |
+| V1 | Simulator: null, boundary, AR 0.4 and 0.7, short scan, 3/4/5 echoes, zero signal, and a designed Q1 power condition at controlled effect sizes; a dof sweep (residual dof per half 10, 20, 40, 60, 100, crossed with AR 0.4 and 0.7) | Coverage of the conditional truth ≥ 0.93 for D_ω, and for δ conditional on the gate; SD(z) 0.9–1.1; power reported per effect size, ≥ 0.8 at the largest. d_min = the smallest swept dof at which coverage and SD(z) pass at both AR levels; fixed for V2–V4, which report the fraction not estimable |
+| V2 | Real-data null, 15 runs, 3 shifts | Rejection ≤ 0.05 at α = 0.05 (run-cluster CI). The noise effective rank 2 E[q]² / Var q, from the bootstrap, is reported next to the current Q1's |
+| V3 | Semi-synthetic, levels 1.0 and 0.3, with planted Q1 nulls and a planted Q1 effect | **Coverage** of the conditional truth ≥ 0.93 (run-cluster CI) for D_ω, and for δ given the gate. Rejection at the planted null is reported as approximate size, not used as a criterion. Power at the planted effect is reported |
+| V4 | Labeled data | On the motor labels: the AUC of δ and a paired run-cluster bootstrap of its difference from stored log(kappa/rho), reported as *optimistic* (selection-biased). **Adoption requires a second labeled dataset**, not used for any choice above, on which δ's AUC is not worse than log(kappa/rho)'s |
+
+Diagnostics reported at every step: floor and cap frequency, the largest
+voxel's share of Σω, and the fraction of components passing the gate.
+
+**Runtime.** V0 about 15 minutes; V1 2–3 hours; V2 about 3 hours; V3 about 4
+hours; V4 about 1 hour per dataset.
+
+### Risks
+
+- **Heavy-tailed weights.** ω grows as 1/(SSE_T2 · SSE_S0). In a half whose
+  betas are noise-dominated both SSEs are noisy, so a few voxels can dominate.
+  The Kish effective-voxel counts from the full-run point estimates (median
+  19 for the current Q1, 132 for ω, 2,300 for the scale-free weighting)
+  describe how concentrated each contrast is, not the test's noise effective
+  rank, which V2 measures. If V1–V3 fail because of weight dominance, the
+  fallback is the scale-free weighting, not further tuning.
+- **Cross-fitting** halves the data behind ω, which could cost ranking
+  accuracy and sign agreement (V0).
+- **Weak components.** δ is gated, so some components will have no effect
+  size; that fraction is part of the V4 comparison.
+- **Labels.** The only labeled dataset was used to choose the design, and its
+  raters may have seen kappa/rho. A second labeled dataset is required before
+  adoption, and none is on hand.
+- **Adaptive echo mask.** Not handled in the harness. It is required before
+  integration into `dependence.py`, and its absence matters most in dropout
+  regions.
+
+### V0 result (2026-11-23): fails as specified; passes only with enough data per half
+
+Scratchpad `v0.py`, `v0_summary.py`, `v0b_summary.py`; the 693 motor
+components (authors' mixing, 16 runs, 200 volumes, 14–91 components). Halves
+of 97–98 volumes with a 5-volume gap; ω from each half applied to the other;
+point estimates, first without and then with `sim.analytic_bias` (same-time
+noise-bias correction, which ignores autocorrelation; the real test would use
+the bootstrap's). Reference sign: the full-run kappa/rho-form contrast with
+the same weights and bases.
+
+**As specified (no bias correction): fail.** Sign agreement in the top half by
+|kappa − rho| is 0.66 (criterion ≥ 0.95). The AUC criterion passes (0.917
+[0.87, 0.95] ≥ 0.88). Diagnostics are clean: the SSE floor is active in
+0.07% of voxels (median; at most 0.5%), the largest voxel carries > 50% of
+the ω-weighted total in 0.3% of cases, and M ≤ 0 never occurs.
+
+The disagreement is systematic: cross-fitted contrasts lean S0-like (32% of
+components T2\*-like, against 72% full-run), and most in runs with many
+components. With bias correction, stratified by residual degrees of freedom
+per half (half length minus components):
+
+| Residual dof per half | Runs | Components | Top-half sign agreement, uncorrected → corrected | T2\*-like: full / corrected cf | Corrected cf δ AUC (stored log(kappa/rho)) |
+|---|---|---|---|---|---|
+| > 60 | 7 | 181 | 0.90 → **0.99** | 0.78 / 0.70 | **0.948** (0.948) |
+| 21–60 | 7 | 331 | 0.64 → 0.84 | 0.73 / 0.57 | 0.883 (0.901) |
+| ≤ 20 | 2 | 181 | 0.46 → 0.43 | 0.64 / 0.25 | **0.386** (0.786) |
+| all | 16 | 693 | 0.66 → 0.76 | 0.72 / 0.52 | 0.847 [0.76, 0.92] (0.906) |
+
+With bias correction, M_c ≤ 0 for 22% of components, mostly in the low-dof
+runs; the gate would leave those without a δ.
+
+**Reading.**
+
+- Two separate causes. Uncorrected noise bias explains most of the failure
+  where the halves have enough data: with correction, the runs with > 60
+  residual dof per half pass the sign criterion (0.99) and match stored
+  kappa/rho's AUC exactly. Saturated halves explain the rest: the two runs
+  with 90 and 91 components (7–8 residual dof per half) fail whatever the
+  correction, with an AUC *below* chance.
+- Cross-fitting needs data. In this dataset it works at > 60 residual dof
+  per half, partly at 21–60, and not at ≤ 20. The current Q1 uses the same
+  halves, so its estimates in those runs are affected the same way.
+- The same-time analytic correction ignores autocorrelation; the bootstrap's
+  correction may do better in the middle stratum. That is untested.
+- Runs where T/2 − C is small needed a rule before V1 (options and decision
+  below).
+
+**Options for low-dof runs.**
+
+1. **Require enough data.** Report the test only when each half has at least
+   a minimum number of residual dof (e.g., 40, to be set in V1), and mark it
+   not estimable otherwise. Simple and honest; loses the runs with the most
+   components.
+2. **Full-run weights when halves are saturated.** Use ω from the full run
+   ("data" mode). This brings back the correlation between weights and noise
+   that cross-fitting was introduced to remove (it biased Q1 for weak
+   components), so V1 would have to measure that bias at low dof.
+3. **Less noisy weights.** Spatially smooth, or shrink, the half-run ω before
+   applying them, so that saturated halves contribute less noise. More
+   complex, and adds a tuning choice that would need its own validation.
+
+**Decision (2026-11-23): option 1.** The test requires a minimum residual dof
+per half, d_min, and is reported as not estimable below it, for every
+component in the run (dof depends on the run, not the component). Scratchpad
+`v0_dof.py` gives the V0 results by threshold, with bias correction:
+
+| d_min | Runs kept | Components | Top-half sign agreement | Cross-fitted δ AUC (stored log(kappa/rho), same runs) |
+|---|---|---|---|---|
+| 0 | 16 | 693 | 0.76 | 0.847 (0.906) |
+| 10–30 | 14 | 512 | 0.90 | 0.905 (0.921) |
+| 40 | 13 | 446 | 0.94 | 0.925 (0.929) |
+| 50 | 12 | 397 | **0.96** | 0.925 (0.935) |
+| 60 | 7 | 181 | 0.99 | 0.948 (0.948) |
+
+Per run, top-half agreement is 0.39–0.47 at 6–7 dof, 0.65 at 31, 0.75–1.00 at
+48–57, and 0.94–1.00 above 60: it improves steadily, with no sharp break. These are
+in-sample numbers on the selection labels, so they show the shape, not the
+threshold: d_min is set in V1 (below), and V0's 50 is only the starting value.
+At 200 volumes and a 5-volume gap, d_min = 50 means at most about 47
+components; tedana's decompositions often have more, so the not-estimable
+fraction is reported at every step and counted in V4.
+
+The design above now includes this rule (*Proposed test*, "Minimum data") and
+the V1 dof sweep that sets d_min (validation table).
+
+### V1 result (2026-11-23): fails as specified; the SE is too small with many components
+
+`calibration/run_v1.py` (sieve_pc bootstrap, 199 draws, ω_kr weights,
+cross-fitting with a 5-volume gap); about 600 components per condition; output
+in the scratchpad (`v1_out/`). Coverage intervals come from resampling
+simulated datasets. "Reject" is the two-sided rejection rate of D_ω = 0 at
+α = 0.05.
+
+The "Q1 null" conditions are null only for the current Q1's weights (true-beta
+echo means squared). With ω weights the conditional truth is small but not
+zero (median δ_true 0.000–0.008), so their rejection rates (0.47–0.62) are not
+a size and the criteria are coverage and SD(z) only, as planned.
+
+**Conditions with 10 components** (dof per half 87; 37 at T = 100):
+
+| Condition | SD(z) | D coverage [CI] | δ coverage given gate | Gated | Reject | Pass |
+|---|---|---|---|---|---|---|
+| Q1 null, AR 0.4 | 1.065 | 0.935 [0.917, 0.952] | 0.932 | 1.00 | 0.62 | yes |
+| Q1 null, AR 0.7 | 1.040 | 0.935 [0.915, 0.955] | 0.937 | 1.00 | 0.62 | yes |
+| Q1 null, 3 echoes | 1.082 | 0.925 [0.907, 0.945] | 0.927 | 1.00 | 0.47 | no |
+| Q1 null, 4 echoes (DIVA TEs) | 1.089 | 0.935 [0.915, 0.955] | 0.937 | 1.00 | 0.52 | yes |
+| Q1 null, T = 100 | 1.107 | 0.935 [0.913, 0.955] | 0.932 | 0.99 | 0.50 | no |
+| Mixed profiles | 1.086 | 0.922 [0.902, 0.942] | 0.937 | 1.00 | 0.87 | no |
+| Zero signal | 0.786 | 0.997 [0.992, 1.000] | — | 0.00 | 0.003 | no (conservative) |
+| Power, ratio 1.25 (median δ_true 0.031) | 1.033 | 0.947 | 0.942 | 1.00 | 0.70 | yes |
+| Power, ratio 1.5 (0.056) | 1.056 | 0.942 | 0.938 | 1.00 | 0.84 | yes |
+| Power, ratio 2 (0.088) | 1.042 | 0.932 | 0.938 | 1.00 | 0.94 | yes |
+| Power, ratio 3 (0.126) | 1.084 | 0.922 | 0.923 | 1.00 | 0.99 | no |
+| Power, ratio 2, 3 echoes | 1.068 | 0.935 | 0.928 | 1.00 | 0.88 | no (δ) |
+| Power, ratio 2, T = 100 | 1.149 | 0.923 | 0.933 | 0.99 | 0.88 | no |
+
+Here the failures are narrow: every coverage CI includes 0.93, and SD(z) is
+1.03–1.15. Excluding the 1% largest |z| brings SD(z) to 1.00–1.09 (kurtosis
+2.8–4.1), so the excess is partly a few tail cases. The SE is about 5% too
+small, and more so at T = 100. Zero signal is conservative (SD(z) 0.79), as
+for the current Q1: the SE floor at Var q(η) is the binding term there.
+
+**dof sweep** (250 volumes; dof per half 122 − C):
+
+| dof per half (C) | AR 0.4: SD(z), D coverage | AR 0.7: SD(z), D coverage | Gated (AR 0.4 / 0.7) |
+|---|---|---|---|
+| 10 (112) | 1.20, 0.909 | 1.41, 0.853 | 0.57 / 0.83 |
+| 20 (102) | 1.29, 0.897 | 1.33, 0.881 | 0.91 / 0.89 |
+| 40 (82) | 1.21, 0.905 | 1.33, 0.875 | 1.00 / 1.00 |
+| 60 (62) | 1.16, 0.905 | 1.23, 0.890 | 1.00 / 1.00 |
+| 100 (22) | 1.10, 0.925 | 0.99, 0.959 | 1.00 / 1.00 |
+
+By the rule set in the V0 decision, d_min is the smallest swept dof that
+passes at both AR levels. None does (dof 100 fails at AR 0.4 on coverage,
+0.925), so **V1 fails** and d_min is not set.
+
+**Reading.**
+
+- The miscalibration follows the number of components more than the dof. At
+  37 dof with 10 components (T = 100), SD(z) is 1.11 and coverage 0.935; at 40
+  dof with 82 components, SD(z) is 1.21–1.33 and coverage 0.875–0.905. A
+  minimum-dof rule alone would not fix it.
+- At low dof the raw SE does better than the corrected SE (SD(z) 0.94 against
+  1.20 at dof 10, AR 0.4): the noise-by-noise correction removes too much
+  there. Above 40 dof the two SEs are within 5% of each other and both too
+  small, so the correction is not the main cause.
+- Not yet separated: whether the shortfall comes from the ω weights or from
+  the bootstrap itself (the sieve AR fit and its projection correction when C
+  is a large fraction of the half length). The current Q1 uses the same
+  bootstrap, and the real runs have up to 91 components, so this matters for
+  it too.
+- Power is ≥ 0.8 from ratio 1.5 (median δ_true 0.056) and 0.99 at ratio 3; the
+  power criterion passes.
+
+**Next diagnostic (not run).** Repeat the dof sweep (AR 0.4) with (a) the
+current Q1's weights and (b) oracle weights given from the true betas, and add
+a C sweep at fixed dof (C = 10, 30, 60 at 60 dof, by varying T). If (a) and
+(b) fail the same way, the cause is the bootstrap at large C / T, not ω.
+
+### V1 diagnostic (2026-11-23): the shortfall is in the bootstrap, not ω
+
+`run_v1.py --diagnostic` (AR 0.4, about 600 components per condition) and two
+scratchpad checks, `beta_var_check.py` and `d_var_check.py`.
+
+**Weights do not explain it.** Component sweep at 60 residual dof per half,
+SD(z) / D coverage:
+
+| Components | ω | Current Q1 weights (per half) | Oracle weights (true betas, fixed) |
+|---|---|---|---|
+| 10 | 1.04 / 0.94 | 1.04 / 0.95 | 1.05 / 0.93 |
+| 30 | 1.11 / 0.93 | 1.02 / 0.95 | 1.06 / 0.94 |
+| 60 | 1.17 / 0.90 | 1.10 / 0.92 | 1.09 / 0.93 |
+| 100 | 1.14 / 0.93 | 1.17 / 0.92 | 1.14 / 0.91 |
+
+The dof sweep with the current and oracle weights fails like ω's: SD(z)
+1.30–1.35 at 10 dof, 1.16–1.19 at 40, and 1.03–1.06 at 100. Fixed oracle
+weights fail too, so the bootstrap is the cause, and the current Q1 shares it.
+ω may add about 0.05 at 30–60 components, which is close to the
+condition-to-condition noise in SD(z).
+
+**Not the per-beta variance.** For fixed mixing matrices with 10–100
+components (60 dof), the bootstrap variance of each voxel-echo-component noise
+beta is 0.93–1.01 of its Monte Carlo variance, at AR 0.4 and 0.7.
+
+**Not the corrections.** One dataset per setting, oracle weights, one segment,
+100 noise realizations, AR 0.4:
+
+| | 10 components, T = 70 | 100 components, T = 160 |
+|---|---|---|
+| SD(z) | 1.16 | 1.12 |
+| MC SD of bias-corrected D / mean SE | 1.11 | 1.07 |
+| SD of the bias estimate / SE | 0.07 | 0.07 |
+| Raw SE / corrected SE | 1.00 | 1.00 |
+| Mean error of bias-corrected D, in SEs | +0.00 | −0.03 |
+
+The bias correction is accurate and its own noise is negligible, and the
+noise-by-noise SE correction barely matters here. The bootstrap variance of D
+itself is too small, although every beta's variance is right. So the
+covariance *across* voxels and echoes is too small in the draws.
+
+**Likely cause: per-voxel AR fits.** Each voxel-echo series gets its own
+fitted AR filter, and the estimation errors differ between neighboring voxels,
+so the recolored draws are less correlated across voxels than the spatially
+smooth real noise. Pooling the AR coefficients within each echo
+(`ar_pool=True`), on the same datasets, noise and signs:
+
+| | 10 components, T = 70 | 100 components, T = 160 |
+|---|---|---|
+| SD(z), per-voxel → pooled AR | 1.16 → 1.13 | 1.12 → **1.05** |
+| MC SD / mean SE, per-voxel → pooled | 1.11 → 1.08 | 1.07 → **1.01** |
+
+Pooling removes most of the shortfall at T = 160 and some of it at T = 70.
+What remains at short T is not explained (AR estimation bias in short series
+is one candidate). Each column is one simulated dataset, so these are
+indications, not estimates with intervals.
+
+**Implications.**
+
+- Fixing the bootstrap, not adding a dof rule, is the next step. It applies
+  to the current Q1 as much as to ω.
+- Pooling within echo assumes one AR model per echo. Real data have
+  tissue-dependent autocorrelation, so a pooled fit could misfit gray matter
+  against CSF. A middle option is spatially smoothed AR coefficients. Either
+  choice has to pass the real-data null (V2), which is where the heterogeneity
+  shows.
+- The minimum-dof rule stays in the design, but d_min is now set after the
+  bootstrap is fixed.
