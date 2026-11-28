@@ -1049,6 +1049,12 @@ def bootstrap_tests(
     out["delta_lo"] = np.where(gate, lo_f, np.nan)
     out["delta_hi"] = np.where(gate, hi_f, np.nan)
     out["dof"] = np.full(n_c, dof)
+    # Noise effective rank, 2 E[q]^2 / Var q, of the nonnegative quadratic forms
+    # (the full-model SSR and M) over the noise-only draws. With cross-fitting
+    # these are draws of the two-segment average, as tested.
+    for key in ("full", "m"):
+        out[f"{key}_neff"] = 2 * noise[key].mean(axis=0) ** 2 / noise[key].var(axis=0, ddof=1)
+
     out["weights"] = truth_weights
     return out
 

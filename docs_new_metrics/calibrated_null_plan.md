@@ -1311,6 +1311,57 @@ caveats above apply here too.
 
 ## Design: a calibrated, normalized Q1 (2026-11-23, revised after review)
 
+### Revised strategy (2026-11-28): calibrated inference first
+
+**Goal.** A rigorous alternative to comparing kappa and rho directly. Kappa
+and rho are weighted F statistics of two separate one-regressor fits, each
+tested against zero, so comparing them is not a test of one model against the
+other. Q1 contrasts the S0 and T2\* fits on the same echo betas. The target
+is a test of that contrast whose size and coverage hold on real noise, for as
+many components as possible.
+
+**What the criteria are.**
+
+- **Primary, inferential:** size on the real-data null (V2); coverage of the
+  conditional truth and SD(z) in simulation (V1) and in real noise with
+  planted signal (V3); the fraction of components that are estimable. Each
+  must hold in every stratum.
+- **Power:** measured only at planted effects with known truth (V1, V3).
+- **Comparison only:** agreement with kappa/rho and AUC against the motor
+  labels are reported next to the results, but never used as a pass
+  criterion or to choose between variants. The labels' raters may have seen
+  kappa/rho, so a method that improves on kappa/rho cannot show it on them.
+
+**Consequences for the design below.**
+
+- **The choice of weights is reopened.** ω was adopted because it scored best
+  against the motor labels (see "Which part of the contrast matters"), which
+  this strategy no longer counts as a reason. It stays the working candidate
+  for an inferential reason: its noise effective rank (V2: median 90, against
+  16 for the current weights) removes the low-rank conservatism of the current
+  weights. The alternatives (the current weights, the scale-free ω_c, uniform
+  weights) are compared on the primary criteria: calibration, effective rank,
+  data requirement, and power at planted effects.
+- **ω's kappa/rho form is not a justification.** A calibrated D_ω tests a
+  principled version of "kappa = rho", which is a legitimate target, but
+  whether it is the right weighting is decided by the criteria above.
+- **V0 and V4 become descriptive** (see the revised table).
+
+**Current blockers, in order.**
+
+1. **The bias correction fails on real noise.** The bootstrap overestimates
+   the noise-only bias (exact shift-null check), so V2 fails. Next: rerun the
+   check with per-voxel AR on Bubbles ses-03 (the 2026-11-24 attempt was
+   interrupted before it produced results), and test the null construction in
+   the simulator at DIVA-like C/T with T2\*-like noise.
+2. **The data requirement.** d_min = 60 leaves 58% of the real-data
+   components untestable. Lowering it is a calibration goal in its own right,
+   for example with a split that does not halve the data behind the
+   contrast.
+3. **Power at known truth.** V3 with planted components of known T2\* and S0
+   fractions (0 to 1), at real noise, with kappa versus rho reported on the
+   same planted components for comparison.
+
 ### The kappa/rho-form contrast
 
 For one voxel with E usable echoes, echo betas b, and one-regressor S0 and
@@ -1344,9 +1395,11 @@ How often the floor is active is measured in V0.
 With ω from one half of the run and the SSRs from the other, the coefficient
 and the contrast come from *different* betas. So D_ω = Σ ω (SSR_S0 − SSR_T2)
 = 0 is not "kappa = rho" for either half, or for the full run. It is a
-frozen-weight surrogate whose weights have the kappa/rho form. What justifies
-it is empirical: its sign should agree with the full-run kappa/rho-form
-contrast for nearly all components with a clear effect (measured in V0).
+frozen-weight surrogate whose weights have the kappa/rho form. Its target is
+the conditional truth (the contrast on the true betas with the frozen
+weights), and what justifies it is that the test of that target is
+calibrated (V1–V3). Its sign agreement with the full-run kappa/rho-form
+contrast (V0) is reported for comparison, not required.
 
 Given frozen ω, D_ω is a quadratic form with fixed weights, the class that
 `sim.bootstrap_tests` handles. Two assumptions carry over from the current Q1:
@@ -1372,7 +1425,9 @@ Given frozen ω, D_ω is a quadratic form with fixed weights, the class that
 
 The weights and bases below were chosen *after* comparing variants on the
 motor labels (previous section), so they are not prespecified in any useful
-sense. Fixing them now only stops further tuning on those labels.
+sense. Under the revised strategy (above), that comparison is no longer a
+reason for the choice; ω is the working candidate, to be compared with the
+alternatives on the inferential criteria.
 
 - **Weights.** ω_v as above, with w_v = (`calculate_weights` of the optimally
   combined data)², T2\*-map bases, E_v = all echoes for now, and SSE_k floored
@@ -1408,13 +1463,18 @@ Each pass criterion must hold separately in every stratum: 3, 4 and 5 echoes,
 and full scans versus short scans (about 100 volumes per half). A pooled pass
 does not count.
 
+Revised 2026-11-28 (see "Revised strategy"): V0 and V4 are descriptive and
+have no pass criterion. Adoption requires V1–V3 to pass in every stratum, with
+the fraction of estimable components reported. The original V0 and V4
+criteria are kept in parentheses, as a record of what was run against them.
+
 | Step | What | Pass |
 |---|---|---|
-| V0 | Cross-fitted point estimates on the 693 motor components | The sign of the cross-fitted D_ω agrees with the full-run kappa/rho-form contrast for ≥ 95% of the components in the top half of full-run \|kappa − rho\|; AUC ≥ 0.88. Also reports floor and cap frequency, and the largest single voxel's share of Σω. It reuses the selection labels, so it can only reject the design, not support it |
+| V0 | Cross-fitted point estimates on the 693 motor components | *Descriptive since 2026-11-28.* Reports sign agreement of the cross-fitted D_ω with the full-run kappa/rho-form contrast, AUC against the labels, floor and cap frequency, and the largest single voxel's share of Σω. (Originally: sign agreement ≥ 95% in the top half of full-run \|kappa − rho\| and AUC ≥ 0.88.) |
 | V1 | Simulator: null, boundary, AR 0.4 and 0.7, short scan, 3/4/5 echoes, zero signal, and a designed Q1 power condition at controlled effect sizes; a dof sweep (residual dof per half 10, 20, 40, 60, 100, crossed with AR 0.4 and 0.7) | Coverage of the conditional truth ≥ 0.93 for D_ω, and for δ conditional on the gate; SD(z) 0.9–1.1; power reported per effect size, ≥ 0.8 at the largest. d_min = the smallest swept dof at which coverage and SD(z) pass at both AR levels; fixed for V2–V4, which report the fraction not estimable |
 | V2 | Real-data null, 15 runs, 3 shifts | Rejection ≤ 0.05 at α = 0.05 (run-cluster CI). The noise effective rank 2 E[q]² / Var q, from the bootstrap, is reported next to the current Q1's |
-| V3 | Semi-synthetic, levels 1.0 and 0.3, with planted Q1 nulls and a planted Q1 effect | **Coverage** of the conditional truth ≥ 0.93 (run-cluster CI) for D_ω, and for δ given the gate. Rejection at the planted null is reported as approximate size, not used as a criterion. Power at the planted effect is reported |
-| V4 | Labeled data | On the motor labels: the AUC of δ and a paired run-cluster bootstrap of its difference from stored log(kappa/rho), reported as *optimistic* (selection-biased). **Adoption requires a second labeled dataset**, not used for any choice above, on which δ's AUC is not worse than log(kappa/rho)'s |
+| V3 | Semi-synthetic, levels 1.0 and 0.3, with planted Q1 nulls and planted components of known T2\* and S0 fractions (0 to 1) | **Coverage** of the conditional truth ≥ 0.93 (run-cluster CI) for D_ω, and for δ given the gate. Rejection at the planted null is reported as approximate size, not used as a criterion. Power is reported per planted fraction and level; kappa versus rho on the same planted components is reported alongside, for comparison |
+| V4 | Labeled data | *Descriptive since 2026-11-28.* The AUC of δ against the motor labels, next to stored log(kappa/rho), reported as selection-biased and possibly kappa/rho-biased. (Originally: adoption required a second labeled dataset on which δ's AUC is not worse than log(kappa/rho)'s.) |
 
 Diagnostics reported at every step: floor and cap frequency, the largest
 voxel's share of Σω, and the fraction of components passing the gate.
@@ -1434,10 +1494,11 @@ hours; V4 about 1 hour per dataset.
 - **Cross-fitting** halves the data behind ω, which could cost ranking
   accuracy and sign agreement (V0).
 - **Weak components.** δ is gated, so some components will have no effect
-  size; that fraction is part of the V4 comparison.
+  size; that fraction is reported with every step.
 - **Labels.** The only labeled dataset was used to choose the design, and its
-  raters may have seen kappa/rho. A second labeled dataset is required before
-  adoption, and none is on hand.
+  raters may have seen kappa/rho. Under the revised strategy the labels are
+  only a comparison, so this no longer blocks adoption, but it means they say
+  little about whether Q1 improves on kappa/rho.
 - **Adaptive echo mask.** Not handled in the harness. It is required before
   integration into `dependence.py`, and its absence matters most in dropout
   regions.
@@ -1724,3 +1785,132 @@ Caveats:
   diagnostic's caveats).
 - d_min = 60 is strict: at 200 volumes and a 5-volume gap it allows at most
   37 components.
+
+### V2 result (2026-11-24): fails; ω's SE is right but D is biased negative
+
+`calibration/run_v2.py`: the 15 runs of the full real-data null, 3 circular
+shifts each, stride 2, 199 draws, cross-fitting with a 5-volume gap, AR pooled
+within echo. Each null dataset is tested with ω and with the current Q1's
+weights. d_min = 60 from V1. 2,589 component tests per weighting.
+
+| | ω | current Q1 |
+|---|---|---|
+| Not estimable (dof < 60) | 0.58 (7 of 15 runs estimable) | same |
+| Rejection, estimable [run-cluster CI] | 0.057 [0.030, 0.096] | 0.006 [0.003, 0.011] |
+| — 4 echoes (DIVA, 5 runs) | **0.067 [0.040, 0.110]** | 0.008 |
+| — 5 echoes (2 runs) | 0.017 | 0.000 |
+| — full scans (6 runs) | **0.060 [0.033, 0.102]** | 0.007 |
+| — short scans (1 run) | 0.020 | 0.000 |
+| SD(z), estimable | 0.99 | 0.71 |
+| mean(z), estimable | **−0.33** | −0.12 |
+| Median noise effective rank, full SSR / M | 90 / 72 | 16 / 13 |
+| Gated | 0 | 0 |
+
+ω fails V2: rejection exceeds 0.05 in the 4-echo and full-scan strata, and
+in the pooled estimate. Including the runs below d_min, it is 0.050 overall.
+
+**ω fixes the low-rank conservatism.** Its noise effective rank is 38–171
+per run, against 4–28 for the current Q1, so its z is close to Gaussian:
+SD(z) 0.81–1.13 per run, against 0.52–0.83. This is the low-effective-rank
+problem diagnosed above (2026-11-22), and spreading the weight over more
+voxels removes it.
+
+**What fails is the mean.** Mean z is negative in 14 of 15 runs (−0.06 to
+−0.90). False rejections are mostly at z < −1.96 (0.037 against 0.013 at
+z > 1.96), that is, D < 0, the T2\*-like direction: pure noise called BOLD.
+The worst run is DIVA Bubbles ses-03 EIRT (mean z −0.90, rejection 0.16, all
+negative). With SD(z) ≈ 1, a mean of −0.35 alone gives a rejection rate of
+about 0.065, so the SE is not the problem.
+
+- The offset is a run-level effect, not a per-component one: a component's
+  z correlates across shifts by only −0.18 to 0.25 (median 0.05).
+- It grows with dof: corr(run mean z, dof) = −0.51. A fixed relative bias
+  in D would do that, since the SE shrinks as dof grow while the bias does
+  not.
+- The current Q1 has the same sign of offset (−0.12, and about −0.12 in the
+  earlier per-voxel-AR null), but its SD(z) of 0.71 hides it. ω's calibrated
+  spread exposes it.
+
+So the bias correction, or the independence of the two halves, does not hold
+on real noise. Candidates:
+
+1. **The bootstrap's bias estimate** (the mean of the noise-only quadratic
+   form, tr(AΣ)) is wrong for real noise: the AR(2) sieve with pooled
+   coefficients may misstate how noise variance splits across echoes, or miss
+   slow drifts. On a shift null, the mean of D over all circular shifts gives
+   the exact null mean (via FFT, as in the 2026-11-22 diagnosis), so the
+   bootstrap's bias estimate can be checked directly.
+2. **Dependence between halves.** Slow drifts outlast a 5-volume gap, so each
+   half's ω may correlate with the other half's noise (the Codex finding on
+   the V1 commit). Larger gaps, or a split into interleaved blocks, would test
+   this.
+3. **Pooled AR.** V2 was run only with pooled AR; per-voxel AR on the worst
+   runs would show whether pooling causes the offset.
+
+V3 and V4 are blocked until the offset is explained.
+
+### Exact shift-null check (2026-11-24): the bootstrap overestimates the bias
+
+`calibration/shift_exact.py`, on three DIVA runs: the two worst in V2
+(Bubbles ses-03 EIRT, Bubbles ses-01 arithmetic) and one that behaved
+(Buttercup ses-04 SORPF). On the shift null every true D is zero, so the mean
+of the uncorrected D over all `n_t` circular shifts is its exact bias. The
+bootstrap's bias estimate (mean of draws − observed, pooled AR, 199 draws)
+is averaged over 5 shifts. Two weightings, both cross-fitted with the 5-volume
+gap: ω from each half of the null (as in V2), and fixed ω from the run's
+original data, which cannot depend on the null noise. Units are each
+component's mean bootstrap SE; values are means over components, with the
+median difference in parentheses.
+
+| Run (V2 mean z) | Weights | Exact bias | Bootstrap bias | Exact − bootstrap | Share with exact − bootstrap < 0 |
+|---|---|---|---|---|---|
+| Bubbles ses-03 (−0.90) | cross-fitted | −0.50 | +0.48 | −0.98 (−1.06) | 0.96 |
+| | fixed | +0.16 | +1.08 | −0.91 (−0.74) | 0.96 |
+| Bubbles arithmetic (−0.55) | cross-fitted | −0.28 | +0.33 | −0.62 (−0.54) | 0.85 |
+| | fixed | +0.94 | +1.40 | −0.45 (−0.36) | 0.81 |
+| Buttercup SORPF (−0.06) | cross-fitted | +0.36 | +0.48 | −0.12 (−0.08) | 0.67 |
+| | fixed | +1.78 | +1.86 | −0.08 (−0.08) | 0.76 |
+
+The Monte Carlo error of the 5-shift bootstrap bias is 0.14–0.16 SE
+(cross-fitted) and 0.08–0.09 SE (fixed). The exact SD of D over shifts is
+0.87–1.04 SE.
+
+**Reading.**
+
+- **The offset is the bias correction.** Exact − bootstrap with cross-fitted
+  weights matches V2's mean z run by run (−1.06 against −0.90, −0.54 against
+  −0.55, −0.08 against −0.06). The SE is close to right (exact SD / SE
+  0.87–1.04), as V2's SD(z) ≈ 1 showed.
+- **It is mostly the bootstrap's noise model, not dependence between
+  halves.** Fixed weights, which are independent of the null noise, show the
+  same overestimate (−0.91 and −0.45 SE in the two bad runs). The bootstrap
+  says the noise alone pushes D up more than it does on these runs.
+- **The cross-fitted weights add a sign effect.** With fixed weights the
+  exact bias is positive; with cross-fitted ω it is negative in the two bad
+  runs (−0.50, −0.28). So ω, estimated on one half of pure noise, picks voxels
+  whose noise is T2\*-like in the other half too. That is consistent with
+  voxels whose noise is persistently T2\*-like across echoes (for example,
+  physiological fluctuations), a stationary property that cross-fitting does
+  not remove. The bootstrap partly sees it (its cross-fitted bias, +0.33 to
+  +0.48, is smaller than with fixed weights) but not enough.
+- Buttercup SORPF, the run that behaved in V2, agrees within about 0.1 SE
+  for both weightings.
+
+**What this does not settle.** Which part of the noise model is wrong. Two
+candidates:
+
+1. **Pooled AR.** Pooling gives every voxel in an echo the same temporal
+   filter. Where the per-voxel autocorrelation differs between echoes, the
+   recolored draws misstate each voxel's cross-echo covariance at nonzero
+   lags. Rerunning the check with per-voxel AR on Bubbles ses-03 tests this
+   directly.
+2. **The null construction.** The shift null is made of residuals already
+   projected on the full mixing matrix, and their power is reduced by about
+   C/T (16% for Bubbles). The bootstrap rebuilds unprojected noise, so it may
+   overstate the noise-only term. The ratio of bootstrap to exact bias is not
+   uniform (1.04–6.8 with fixed weights), so this alone is not a uniform
+   rescaling, but it could contribute. A simulator test of the shift-residual
+   construction at DIVA-like C/T, with T2\*-like noise, would separate it.
+
+If (2) is the cause, V2 understates ω's validity on raw data; if (1), the
+pooled sieve needs per-voxel echo structure back.
