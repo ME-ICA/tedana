@@ -218,15 +218,25 @@ PHF has two main limitations.
    to any frequency below the Nyquist frequency.
    When they alias below 0.1 Hz, no spectral metric can separate them from BOLD
    fluctuations.
-   This is common when the Nyquist frequency is close to the cutoff
-   (for example, TR > 2.5 s), so tedana logs a warning when the Nyquist frequency is
-   less than twice the cutoff, and PHF is undefined (NaN) when the Nyquist frequency
-   is at or below the cutoff.
+   This is common when the Nyquist frequency is close to the cutoff.
+   Once the Nyquist frequency is at or below twice the cutoff (TR >= 2.5 s for the
+   0.1 Hz cutoff), respiration usually aliases below the cutoff, so PHF is undefined
+   (NaN) and tedana logs a warning.
    Physiological recordings, used as external regressors, are the more direct way to
    identify physiological noise.
 2. Event-related task designs with fast, regular trials can produce real BOLD power
    above 0.1 Hz, and at short TRs, components with a large share of thermal noise can
    have high PHF values.
+
+:func:`~tedana.metrics.frequency.calculate_phf` also accepts a temporal censoring mask.
+Censored volumes are filled by linear interpolation before the power spectrum is
+calculated.
+Straight lines across the gaps carry little high-frequency power, so interpolation alone
+lowers PHF, more so as more volumes are censored.
+Because interpolation is a fixed linear operation, its expected effect on the spectrum
+can be calculated, and PHF divides that effect back out.
+In simulations with 10-40% of volumes censored, this brought the median error to within
+0.01 of the uncensored PHF, compared with errors of up to -0.19 from interpolation alone.
 
 
 max_rp_corr

@@ -815,7 +815,8 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
                 "Values near 1 indicate a component dominated by high-frequency content "
                 "(likely noise); values near 0 indicate a low-frequency, BOLD-like component. "
                 "Unlike HFC, the cutoff is a fixed frequency in Hz, so a given threshold has "
-                "the same meaning at every repetition time."
+                "the same meaning at every repetition time. Undefined (NaN) when the Nyquist "
+                "frequency is at or below 0.2 Hz."
             ),
             "Units": "arbitrary",
         }

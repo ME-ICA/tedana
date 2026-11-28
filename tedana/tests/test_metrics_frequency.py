@@ -2,8 +2,10 @@
 
 import numpy as np
 import pytest
+from scipy import ndimage
 
-from tedana.metrics.frequency import calculate_hfc, calculate_phf
+from tedana.metrics._utils import gap_fill
+from tedana.metrics.frequency import _gap_fill_transfer, calculate_hfc, calculate_phf
 
 
 class TestCalculateHfc:
@@ -134,7 +136,7 @@ class TestCalculatePhf:
         spectrum[np.isclose(freqs, 0.2)] = np.sqrt(3)  # power 3, above the cutoff
         mixing = np.fft.irfft(spectrum, n=n_vols)[:, np.newaxis]
 
-        phf = calculate_phf(mixing=mixing, tr=tr, f_cutoff=0.1, f_hp=0.01)
+        phf = calculate_phf(mixing=mixing, tr=tr, f_cut=0.1, f_hp=0.01)
         np.testing.assert_allclose(phf, [0.75])
 
     def test_nyquist_bin_weighting(self):
@@ -182,35 +184,123 @@ class TestCalculatePhf:
         """A higher cutoff gives a lower or equal PHF."""
         rng = np.random.default_rng(2)
         mixing = rng.standard_normal((300, 4))
-        phf_low = calculate_phf(mixing=mixing, tr=1.0, f_cutoff=0.1)
-        phf_high = calculate_phf(mixing=mixing, tr=1.0, f_cutoff=0.2)
+        phf_low = calculate_phf(mixing=mixing, tr=1.0, f_cut=0.1)
+        phf_high = calculate_phf(mixing=mixing, tr=1.0, f_cut=0.2)
         assert np.all(phf_high <= phf_low)
 
-    def test_nyquist_below_cutoff_returns_nan(self, caplog):
-        """PHF is NaN, with a warning, when the Nyquist frequency is at or below the cutoff."""
+    def test_long_tr_returns_nan(self, caplog):
+        """PHF is NaN, with a warning, when the Nyquist frequency is at or below 2 * f_cut."""
         rng = np.random.default_rng(3)
         mixing = rng.standard_normal((100, 2))
-        phf = calculate_phf(mixing=mixing, tr=5.0)  # Nyquist = 0.1 Hz
+        phf = calculate_phf(mixing=mixing, tr=2.5)  # Nyquist = 0.2 Hz
         assert phf.shape == (2,)
         assert np.all(np.isnan(phf))
-        assert "cannot be calculated" in caplog.text
-
-    def test_aliasing_warning(self, caplog):
-        """A warning is logged when the Nyquist frequency is under twice the cutoff."""
-        rng = np.random.default_rng(4)
-        mixing = rng.standard_normal((100, 2))
-        phf = calculate_phf(mixing=mixing, tr=3.0)  # Nyquist ~0.167 Hz
-        assert np.all(np.isfinite(phf))
         assert "alias" in caplog.text
+        assert np.all(np.isfinite(calculate_phf(mixing=mixing, tr=2.0)))
 
     def test_invalid_cutoff(self):
-        """f_cutoff must be above f_hp."""
+        """f_cut must be above f_hp."""
         mixing = np.random.default_rng(5).standard_normal((100, 2))
         with pytest.raises(ValueError, match="must be greater than f_hp"):
-            calculate_phf(mixing=mixing, tr=1.0, f_cutoff=0.01, f_hp=0.01)
+            calculate_phf(mixing=mixing, tr=1.0, f_cut=0.01, f_hp=0.01)
 
     def test_keyword_only_args(self):
         """calculate_phf requires keyword arguments."""
         mixing = np.random.default_rng(6).standard_normal((100, 2))
         with pytest.raises(TypeError):
             calculate_phf(mixing, 2.0)  # positional args not allowed
+
+
+def test_gap_fill():
+    """Censored volumes are linearly interpolated, and edges take the nearest retained value."""
+    kept = np.array([False, True, True, False, False, True, False])
+    retained = np.array([[1.0], [2.0], [5.0]])
+    filled = gap_fill(arr=retained, sample_mask=kept)
+    np.testing.assert_allclose(filled[:, 0], [1, 1, 2, 3, 4, 5, 5])
+    # With all T rows, the censored rows are ignored
+    full = np.arange(7.0)[:, np.newaxis] * 100
+    full[kept] = retained
+    np.testing.assert_allclose(gap_fill(arr=full, sample_mask=kept), filled)
+    np.testing.assert_allclose(gap_fill(arr=retained[:, 0], sample_mask=kept), filled[:, 0])
+    with pytest.raises(ValueError, match="retained"):
+        gap_fill(arr=retained[:2], sample_mask=kept)
+
+
+def test_gap_fill_transfer_matches_dense_operator():
+    """The FFT shortcut equals |F A F^-1|^2 built from dense DFT matrices."""
+    rng = np.random.default_rng(8)
+    for n_vols in (31, 40):
+        kept = rng.random(n_vols) > 0.3
+        operator = gap_fill(arr=np.eye(n_vols)[kept], sample_mask=kept)
+        operator = operator - operator.mean(axis=0)
+        dft = np.fft.fft(np.eye(n_vols), axis=0)
+        expected = np.abs(dft @ operator @ np.linalg.inv(dft))[: n_vols // 2 + 1] ** 2
+        np.testing.assert_allclose(_gap_fill_transfer(kept), expected, atol=1e-12)
+
+
+class TestCalculatePhfCensoring:
+    """Tests for calculate_phf with a sample mask."""
+
+    def test_all_retained_matches_uncensored(self):
+        """An all-True sample mask gives the same values as no sample mask."""
+        mixing = np.random.default_rng(9).standard_normal((120, 3))
+        np.testing.assert_allclose(
+            calculate_phf(mixing=mixing, tr=1.0, sample_mask=np.ones(120, dtype=bool)),
+            calculate_phf(mixing=mixing, tr=1.0),
+        )
+
+    def test_retained_or_full_rows(self):
+        """mixing may hold all volumes or only the retained ones, with the same result."""
+        rng = np.random.default_rng(10)
+        mixing = rng.standard_normal((150, 3))
+        kept = np.ones(150, dtype=bool)
+        kept[[10, 11, 50, 149]] = False
+        phf_retained = calculate_phf(mixing=mixing[kept], tr=1.0, sample_mask=kept)
+        phf_full = calculate_phf(mixing=mixing, tr=1.0, sample_mask=kept)
+        np.testing.assert_allclose(phf_retained, phf_full)
+        assert np.all((phf_retained >= 0) & (phf_retained <= 1))
+
+    def test_slow_sine_stays_low(self):
+        """Censoring every other volume does not move a slow sine's power above the cutoff."""
+        tr = 1.0
+        t = np.arange(400) * tr
+        mixing = np.sin(2 * np.pi * 0.03 * t)[:, np.newaxis]
+        kept = np.ones(t.size, dtype=bool)
+        kept[1::2] = False
+        assert calculate_phf(mixing=mixing[kept], tr=tr, sample_mask=kept)[0] < 0.05
+
+    def test_correction_removes_interpolation_bias(self):
+        """Restoring the power lost to interpolation brings censored PHF back to uncensored."""
+        rng = np.random.default_rng(5)
+        tr, n_vols, n_comps = 1.5, 300, 40
+        # Mixtures of slow and fast noise, with PHF spread around 0.5
+        slow = ndimage.gaussian_filter1d(rng.standard_normal((n_vols, n_comps)), 3, axis=0)
+        slow /= slow.std(axis=0)
+        fast = rng.standard_normal((n_vols, n_comps))
+        mixing = slow + np.linspace(0.2, 1.5, n_comps) * fast
+        truth = calculate_phf(mixing=mixing, tr=tr)
+        kept = np.ones(n_vols, dtype=bool)
+        for start in rng.choice(n_vols - 6, size=15, replace=False):
+            kept[start : start + 6] = False
+
+        corrected = calculate_phf(mixing=mixing[kept], tr=tr, sample_mask=kept)
+        naive = calculate_phf(mixing=gap_fill(arr=mixing[kept], sample_mask=kept), tr=tr)
+        assert np.median(naive - truth) < -0.03
+        assert abs(np.median(corrected - truth)) < 0.01
+        assert np.mean(np.abs(corrected - truth)) < 0.5 * np.mean(np.abs(naive - truth))
+
+    def test_invalid_sample_mask(self):
+        """Badly shaped or nearly empty sample masks raise errors."""
+        mixing = np.random.default_rng(11).standard_normal((100, 2))
+        kept = np.ones(100, dtype=bool)
+        kept[:5] = False
+        with pytest.raises(ValueError, match="rows"):
+            calculate_phf(mixing=mixing[:90], tr=1.0, sample_mask=kept)
+
+        with pytest.raises(ValueError, match="one-dimensional"):
+            calculate_phf(mixing=mixing, tr=1.0, sample_mask=np.ones((100, 1), dtype=bool))
+
+        few = np.zeros(100, dtype=bool)
+        few[3] = True
+        with pytest.raises(ValueError, match="at least two"):
+            calculate_phf(mixing=mixing[few], tr=1.0, sample_mask=few)
