@@ -5,7 +5,12 @@ import pytest
 from scipy import ndimage
 
 from tedana.metrics._utils import gap_fill
-from tedana.metrics.frequency import _gap_fill_transfer, calculate_hfc, calculate_phf
+from tedana.metrics.frequency import (
+    _gap_fill_operator,
+    _gap_fill_transfer,
+    calculate_hfc,
+    calculate_phf,
+)
 
 
 class TestCalculateHfc:
@@ -226,16 +231,36 @@ def test_gap_fill():
         gap_fill(arr=retained[:2], sample_mask=kept)
 
 
+def test_gap_fill_operator_matches_gap_fill():
+    """The sparse interpolation matrix reproduces gap_fill, including censored edges."""
+    rng = np.random.default_rng(12)
+    kept = rng.random(50) > 0.4
+    kept[:3] = False
+    kept[-2:] = False
+    arr = rng.standard_normal((50, 4))
+    np.testing.assert_allclose(
+        _gap_fill_operator(kept) @ arr,
+        gap_fill(arr=arr, sample_mask=kept),
+    )
+
+
 def test_gap_fill_transfer_matches_dense_operator():
-    """The FFT shortcut equals |F A F^-1|^2 built from dense DFT matrices."""
+    """The blockwise transfer equals |F A F^-1|^2 built from dense DFT matrices."""
     rng = np.random.default_rng(8)
     for n_vols in (31, 40):
         kept = rng.random(n_vols) > 0.3
+        kept[0] = False
         operator = gap_fill(arr=np.eye(n_vols)[kept], sample_mask=kept)
         operator = operator - operator.mean(axis=0)
         dft = np.fft.fft(np.eye(n_vols), axis=0)
         expected = np.abs(dft @ operator @ np.linalg.inv(dft))[: n_vols // 2 + 1] ** 2
-        np.testing.assert_allclose(_gap_fill_transfer(kept), expected, atol=1e-12)
+        # One block, and many small blocks
+        for block_elements in (2**18, 50):
+            np.testing.assert_allclose(
+                _gap_fill_transfer(kept, block_elements=block_elements),
+                expected,
+                atol=1e-12,
+            )
 
 
 class TestCalculatePhfCensoring:

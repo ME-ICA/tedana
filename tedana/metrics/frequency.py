@@ -3,7 +3,7 @@
 import logging
 
 import numpy as np
-from scipy import ndimage
+from scipy import ndimage, sparse
 
 from tedana.metrics._utils import gap_fill
 
@@ -65,7 +65,39 @@ def calculate_hfc(*, mixing: np.ndarray, tr: float, f_hp: float = 0.01) -> np.nd
     return hfc
 
 
-def _gap_fill_transfer(sample_mask: np.ndarray) -> np.ndarray:
+def _gap_fill_operator(sample_mask: np.ndarray) -> sparse.csr_matrix:
+    """Return the sparse (T x T) matrix that applies :func:`gap_fill` on the full time grid.
+
+    Each retained volume keeps its value.
+    Each censored volume is a weighted average of the nearest retained volumes on either side,
+    or a copy of the nearest retained volume at the edges of the run.
+    Columns for censored volumes are zero.
+    """
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    n_vols = sample_mask.size
+    retained = np.flatnonzero(sample_mask)
+    censored = np.flatnonzero(~sample_mask)
+
+    # Nearest retained volume on each side of each censored volume, clipped at the edges
+    right_idx = np.searchsorted(retained, censored)
+    left = retained[np.clip(right_idx - 1, 0, retained.size - 1)]
+    right = retained[np.clip(right_idx, 0, retained.size - 1)]
+    span = right - left
+    right_weight = np.divide(
+        censored - left,
+        span,
+        out=np.zeros(censored.size),
+        where=span > 0,
+    )
+    right_weight = np.clip(right_weight, 0, 1)
+
+    rows = np.concatenate([retained, censored, censored])
+    cols = np.concatenate([retained, left, right])
+    vals = np.concatenate([np.ones(retained.size), 1 - right_weight, right_weight])
+    return sparse.csr_matrix((vals, (rows, cols)), shape=(n_vols, n_vols))
+
+
+def _gap_fill_transfer(sample_mask: np.ndarray, block_elements: int = 2**18) -> np.ndarray:
     """Return how gap filling maps a stationary spectrum to an expected periodogram.
 
     Gap filling (keep the retained volumes, interpolate the censored ones, remove the mean)
@@ -78,20 +110,41 @@ def _gap_fill_transfer(sample_mask: np.ndarray) -> np.ndarray:
     ----------
     sample_mask : (T,) array_like of bool
         Volumes retained (True) or censored (False).
+    block_elements : int, optional
+        Approximate number of complex values held at once while building ``W``,
+        which bounds the working memory beyond ``W`` itself. Default is 2**18 (4 MB).
 
     Returns
     -------
     transfer : (T // 2 + 1, T) numpy.ndarray
         ``W = |F A F^-1|^2``, where ``F`` is the DFT matrix, with rows for the nonnegative
         frequencies of :func:`numpy.fft.rfftfreq`.
+
+    Notes
+    -----
+    ``W`` itself takes about ``4 * T ** 2`` bytes (about 400 MB for 10,000 volumes).
+    It is built a block of frequencies at a time from the sparse interpolation matrix,
+    so no other ``T x T`` array is created.
+    Removing the mean only zeroes the zero-frequency row of ``F A``.
     """
     sample_mask = np.asarray(sample_mask, dtype=bool)
     n_vols = sample_mask.size
-    operator = gap_fill(arr=np.eye(n_vols)[sample_mask], sample_mask=sample_mask)
-    operator = operator - operator.mean(axis=0)
-    # F A F^-1: a DFT down the columns, then an inverse DFT along the rows
-    kernel = np.fft.ifft(np.fft.rfft(operator, axis=0), axis=1)
-    return np.abs(kernel) ** 2
+    n_freqs = n_vols // 2 + 1
+    operator_t = _gap_fill_operator(sample_mask).T.tocsr()
+    time_idx = np.arange(n_vols)
+    block = max(1, block_elements // n_vols)
+
+    transfer = np.empty((n_freqs, n_vols))
+    for start in range(0, n_freqs, block):
+        freq_idx = np.arange(start, min(start + block, n_freqs))
+        # Rows of the DFT matrix for this block of frequencies
+        dft_rows = np.exp(-2j * np.pi * np.outer(time_idx, freq_idx) / n_vols)
+        # (F A)[block] = (A^T F[block]^T)^T, then F^-1 on the right is an inverse DFT along rows
+        kernel = np.fft.ifft((operator_t @ dft_rows).T, axis=1)
+        transfer[freq_idx] = np.abs(kernel) ** 2
+
+    transfer[0] = 0
+    return transfer
 
 
 def _correct_gap_fill_power(
