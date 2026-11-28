@@ -7,21 +7,26 @@ Usage::
 
 On the circular-shift null of ``run_v2.py`` every true beta is zero, so the true
 D is zero and the bias of the uncorrected (observed) D is its mean over the null.
-Averaging over all ``n_t`` circular shifts gives that mean exactly. The bootstrap
-bias-corrects D with ``mean(draws) - observed``, which estimates the mean of the
-noise-only quadratic form. If the bootstrap's noise model is right, the two
-agree, and their difference, in units of the SE, is the mean z that V2 sees.
+Averaging over all ``n_t - 1`` nonzero circular shifts (the shifts V2 samples)
+gives that mean exactly. The bootstrap bias-corrects D with
+``mean(draws) - observed``, which estimates the mean of the noise-only quadratic
+form. If the bootstrap's noise model is right, the two agree. Their difference,
+in units of the SE, approximates the mean z that V2 sees, but is not the same
+quantity: it is a ratio of means over different shifts, not a mean of ratios.
 
-Two weightings, both cross-fitted with a 5-volume gap:
+Two weightings, both applied across the 5-volume-gap halves:
 
 - ``crossfit``: omega from each half of the shifted null, applied to the other
   half (as in V2);
-- ``fixed``: omega from the run's original data (signal plus noise), fixed for
-  every shift, so the weights are independent of the null noise.
+- ``fixed``: omega from the run's original data (signal plus noise), the same
+  for every shift and both halves. These weights do not depend on the shift or
+  on either half, but they are not independent of the noise: the original data
+  contain the same residuals, unshifted.
 
-If the fixed weights are unbiased but the cross-fitted ones are not, the halves'
-dependence is the cause; if both are biased against the bootstrap, the
-bootstrap's noise model is.
+If only the cross-fitted weights disagree with the bootstrap, dependence between
+the halves is the cause. If the fixed ones do too, it is not; the bootstrap's
+noise model and the null construction remain, and this check cannot separate
+them.
 """
 
 import argparse
@@ -73,13 +78,15 @@ def run_one(spec, args, rng):
 
     t0 = time.perf_counter()
     exact = {"crossfit": [], "fixed": []}
-    for shift in range(n_t):
+    # Shifts 1..n_t-1, as V2 samples: shift 0 is the unshifted residual, which
+    # is exactly orthogonal to the full mixing matrix and so is atypical.
+    for shift in range(1, n_t):
         null = np.roll(resid, shift, axis=2)
         exact["crossfit"].append(observed_d(null, mixing, t2s, tes, ops))
         exact["fixed"].append(observed_d(null, mixing, t2s, tes, ops, w_fixed))
 
     exact = {key: np.array(val) for key, val in exact.items()}  # (n_t, C)
-    print(f"  all {n_t} shifts in {time.perf_counter() - t0:.0f} s", flush=True)
+    print(f"  all {n_t - 1} nonzero shifts in {time.perf_counter() - t0:.0f} s", flush=True)
 
     boot_shifts = np.linspace(0, n_t, args.boot_shifts, endpoint=False).astype(int) + 1
     boot = {key: {"bias": [], "se": []} for key in exact}
@@ -104,7 +111,7 @@ def run_one(spec, args, rng):
                 comp_chunk=10,
                 ar_pool=not args.no_ar_pool,
             )
-            obs = exact[key][shift % n_t]
+            obs = exact[key][shift - 1]  # row i is shift i + 1
             boot[key]["bias"].append(obs - res["d"])
             boot[key]["se"].append(res["d_se"])
             elapsed = time.perf_counter() - t0

@@ -1807,7 +1807,11 @@ weights. d_min = 60 from V1. 2,589 component tests per weighting.
 | Gated | 0 | 0 |
 
 ω fails V2: rejection exceeds 0.05 in the 4-echo and full-scan strata, and
-in the pooled estimate. Including the runs below d_min, it is 0.050 overall.
+in the pooled estimate. The other required strata could not have passed
+either: the short-scan stratum has one estimable run, so no run-cluster
+interval, and there are no 3-echo runs. (`run_v2.py` first marked one-run
+strata as passing; it now reports them as not assessable and prints an
+overall verdict.) Including the runs below d_min, it is 0.050 overall.
 
 **ω fixes the low-rank conservatism.** Its noise effective rank is 38–171
 per run, against 4–28 for the current Q1, so its z is close to Gaussian:
@@ -1854,13 +1858,16 @@ V3 and V4 are blocked until the offset is explained.
 `calibration/shift_exact.py`, on three DIVA runs: the two worst in V2
 (Bubbles ses-03 EIRT, Bubbles ses-01 arithmetic) and one that behaved
 (Buttercup ses-04 SORPF). On the shift null every true D is zero, so the mean
-of the uncorrected D over all `n_t` circular shifts is its exact bias. The
-bootstrap's bias estimate (mean of draws − observed, pooled AR, 199 draws)
-is averaged over 5 shifts. Two weightings, both cross-fitted with the 5-volume
-gap: ω from each half of the null (as in V2), and fixed ω from the run's
-original data, which cannot depend on the null noise. Units are each
-component's mean bootstrap SE; values are means over components, with the
-median difference in parentheses.
+of the uncorrected D over all `n_t` circular shifts is its exact bias. (This
+run included shift 0, which V2 does not sample; it is 1 of about 300 shifts.
+`shift_exact.py` now excludes it.) The bootstrap's bias estimate (mean of
+draws − observed, pooled AR, 199 draws) is averaged over 5 equally spaced
+shifts. Two weightings, both applied across the 5-volume-gap halves: ω from
+each half of the null (as in V2), and fixed ω from the run's original data.
+The fixed weights do not depend on the shift or on either half, but they are
+not independent of the noise, since the original data contain the same
+residuals unshifted. Units are each component's mean bootstrap SE; values are
+means over components, with the median difference in parentheses.
 
 | Run (V2 mean z) | Weights | Exact bias | Bootstrap bias | Exact − bootstrap | Share with exact − bootstrap < 0 |
 |---|---|---|---|---|---|
@@ -1871,33 +1878,38 @@ median difference in parentheses.
 | Buttercup SORPF (−0.06) | cross-fitted | +0.36 | +0.48 | −0.12 (−0.08) | 0.67 |
 | | fixed | +1.78 | +1.86 | −0.08 (−0.08) | 0.76 |
 
-The Monte Carlo error of the 5-shift bootstrap bias is 0.14–0.16 SE
-(cross-fitted) and 0.08–0.09 SE (fixed). The exact SD of D over shifts is
+The SD of the bootstrap bias estimate across the 5 shifts, divided by √5, is
+0.14–0.16 SE (cross-fitted) and 0.08–0.09 SE (fixed). The shifts are equally
+spaced, not random, and reuse the same residuals in a different order, so this
+is a spread, not a valid Monte Carlo standard error; it is still far below
+the gaps being explained (about 0.5–1 SE). The exact SD of D over shifts is
 0.87–1.04 SE.
 
 **Reading.**
 
 - **The offset is the bias correction.** Exact − bootstrap with cross-fitted
-  weights matches V2's mean z run by run (−1.06 against −0.90, −0.54 against
-  −0.55, −0.08 against −0.06). The SE is close to right (exact SD / SE
-  0.87–1.04), as V2's SD(z) ≈ 1 showed.
-- **It is mostly the bootstrap's noise model, not dependence between
-  halves.** Fixed weights, which are independent of the null noise, show the
-  same overestimate (−0.91 and −0.45 SE in the two bad runs). The bootstrap
-  says the noise alone pushes D up more than it does on these runs.
-- **The cross-fitted weights add a sign effect.** With fixed weights the
-  exact bias is positive; with cross-fitted ω it is negative in the two bad
-  runs (−0.50, −0.28). So ω, estimated on one half of pure noise, picks voxels
-  whose noise is T2\*-like in the other half too. That is consistent with
-  voxels whose noise is persistently T2\*-like across echoes (for example,
-  physiological fluctuations), a stationary property that cross-fitting does
-  not remove. The bootstrap partly sees it (its cross-fitted bias, +0.33 to
-  +0.48, is smaller than with fixed weights) but not enough.
+  weights is close to V2's mean z run by run (median −1.06 against −0.90,
+  −0.54 against −0.55, −0.08 against −0.06). The two are not the same
+  quantity: this is a ratio of means over all shifts, and V2's is a mean of
+  ratios over 3 random shifts. The SE is close to right (exact SD / SE
+  0.87–1.04), as V2's SD(z) ≈ 1 showed, with the same caveat.
+- **It is not dependence between halves.** Fixed weights, which are the same
+  for both halves and every shift, show the same overestimate (−0.91 and
+  −0.45 SE in the two bad runs). So the cause is either the bootstrap's
+  noise model or how the null is built; this check cannot separate the two.
+- **The two weightings differ in the sign of the exact bias.** With fixed
+  weights it is positive; with cross-fitted ω it is negative in the two bad
+  runs (−0.50, −0.28). That is consistent with ω, estimated on one half of
+  pure noise, picking voxels whose noise is T2\*-like in the other half too,
+  for example persistently T2\*-like physiological noise, which cross-fitting
+  does not remove. But the two weightings also differ in other ways (full-run
+  weights from signal plus noise against half-run weights from noise alone),
+  so the comparison does not establish it.
 - Buttercup SORPF, the run that behaved in V2, agrees within about 0.1 SE
   for both weightings.
 
-**What this does not settle.** Which part of the noise model is wrong. Two
-candidates:
+**What this does not settle.** Which part of the noise model or the null is
+responsible. The two candidates tested next:
 
 1. **Pooled AR.** Pooling gives every voxel in an echo the same temporal
    filter. Where the per-voxel autocorrelation differs between echoes, the
@@ -1914,3 +1926,56 @@ candidates:
 
 If (2) is the cause, V2 understates ω's validity on raw data; if (1), the
 pooled sieve needs per-voxel echo structure back.
+
+Other candidates are not excluded:
+
+- nonstationary or heteroskedastic innovations, which a stationary AR sieve
+  with time-constant innovation variance cannot reproduce;
+- the AR order (2), if real residuals need a longer filter, for example for
+  slow drifts;
+- innovations that are not symmetric in sign, or depend nonlinearly on the
+  past, which wild signs misrepresent;
+- the mismatch between circularly shifting full-run residuals (one process
+  over the whole run, with a wraparound join) and refitting each half
+  separately.
+
+### Per-voxel AR in the exact check (2026-11-28): most of the gap is pooling
+
+`shift_exact.py --no-ar-pool` on Bubbles ses-03 EIRT, the worst V2 run, with
+the same settings as the pooled check (5 bootstrap shifts, 199 draws, stride
+2); shift 0 now excluded. The bootstrap draws differ from the pooled run's,
+because the pooled run processed another run first. Means over components, in
+SE units:
+
+| Weights | Exact bias | Bootstrap bias, pooled → per-voxel | Exact − bootstrap, pooled → per-voxel |
+|---|---|---|---|
+| cross-fitted | −0.48 | +0.48 → −0.17 | −0.98 → **−0.31** |
+| fixed | +0.16 | +1.08 → +0.55 | −0.91 → **−0.38** |
+
+The spread of the bootstrap bias across the 5 shifts (SD/√5) is 0.17 SE
+(cross-fitted) and 0.10 SE (fixed). The exact SD / SE is 0.99 and 0.91.
+
+**Reading.**
+
+- **Pooling causes about two-thirds of the gap.** Per-voxel AR shrinks it
+  from about −0.95 to about −0.35 SE for both weightings. With cross-fitted
+  weights, per-voxel AR also gets the sign of the bias right (−0.17 against
+  an exact −0.48), which pooled AR did not (+0.48).
+- **About −0.3 to −0.4 SE remains.** That is still enough to inflate the
+  rejection rate on this run (with SD(z) ≈ 1, a mean of −0.35 gives about
+  0.065). The other candidates listed above are still open.
+- **There is a trade-off between the two AR fits.** In the simulator, pooled
+  AR fixed an SE that was too small (V1); here, per-voxel AR fixes most of a
+  bias that pooled AR got wrong. These are different moments. D = Σ_v w_v
+  b_v' A b_v is a sum of per-voxel quadratic forms, so its noise-only bias,
+  Σ_v w_v tr(A Σ_v), depends only on each voxel's own covariance across echoes
+  and time. That is what a per-voxel fit models, and what pooling distorts
+  when voxels' autocorrelation differs. The SE also depends on the covariance
+  *between* voxels, which per-voxel fits erode (V1 diagnostic).
+- This is one run; the pooled and per-voxel draws differ; and the exact −
+  bootstrap difference approximates, but is not, the mean z.
+
+**Next.** A hybrid: take the bias correction from per-voxel AR and the SE
+from pooled AR, then check it with `shift_exact.py` on the three DIVA runs and
+rerun V1 (SE) and V2 (size). The remaining −0.3 SE needs one of the other
+candidates; the cheapest to test is a longer AR order on the same run.

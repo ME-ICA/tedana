@@ -16,10 +16,14 @@ AR-sieve wild bootstrap with AR coefficients pooled within each echo):
 - ``current``: the current Q1's weights, for the effective-rank comparison.
 
 Pass (``calibrated_null_plan.md``, V2): rejection of D = 0 at alpha = 0.05 is
-<= 0.05, with a 95% interval from resampling runs, in every stratum (4 and 5
-echoes; short scans, about 100 volumes per half, and full scans). Components
-with fewer than ``--d-min`` residual dof per half are not estimable; the
-fraction not estimable is reported, and the pass rule uses the estimable ones.
+<= 0.05, with a 95% interval from resampling runs, in every required stratum
+(3, 4 and 5 echoes; short scans, about 100 volumes per half, and full scans).
+Components with fewer than ``--d-min`` residual dof per half are not estimable;
+the fraction not estimable is reported, and the pass rule uses the estimable
+ones. A stratum with fewer than two estimable runs has no run-cluster interval
+and is not assessable. The verdict is FAIL if any required stratum fails, NOT
+ASSESSABLE if none fails but any is missing or not assessable, and PASS only
+if all pass.
 The noise effective rank 2 E[q]^2 / Var q of the full-model SSR and of M is
 reported for both weightings.
 """
@@ -38,6 +42,8 @@ from scipy import stats
 
 Z95 = stats.norm.isf(0.025)
 KINDS = ("omega", "current")
+# Strata that must each pass (calibrated_null_plan.md, validation table).
+REQUIRED = ("3 echoes", "4 echoes", "5 echoes", "short scans", "full scans")
 
 
 def run_one(spec, args, rng):
@@ -174,10 +180,35 @@ def summarize(df, d_min, rng):
                     "delta covers 0 | gate": float(covers_zero(gated)) if len(gated) else np.nan,
                 }
             )
-            row["pass"] = bool(len(est) and rej[0] <= 0.05)
+            # A stratum needs at least two estimable runs for a run-cluster
+            # interval; with fewer it is not assessable (None), not a pass.
+            row["pass"] = bool(rej[0] <= 0.05) if est["run"].nunique() > 1 else None
             out.append(row)
 
     return pd.DataFrame(out)
+
+
+def verdict(summary):
+    """Return the V2 verdict per weighting: every required stratum must pass."""
+    lines = []
+    for kind, g in summary.groupby("weights", sort=False):
+        by_name = dict(zip(g["stratum"], g["pass"]))
+        missing = [s for s in REQUIRED if s not in by_name]
+        unassessable = [s for s in REQUIRED if s in by_name and by_name[s] is None]
+        failed = [s for s in REQUIRED if by_name.get(s) is False]
+        if failed:
+            status = "FAIL"
+        elif missing or unassessable:
+            status = "NOT ASSESSABLE"
+        else:
+            status = "PASS"
+
+        lines.append(
+            f"{kind}: {status}; failed {failed or 'none'}; not assessable "
+            f"{unassessable or 'none'}; missing {missing or 'none'}"
+        )
+
+    return lines
 
 
 def main():
@@ -218,6 +249,10 @@ def main():
     summary.to_csv(op.join(args.out_dir, f"{prefix}_summary.tsv"), sep="\t", index=False)
     with pd.option_context("display.width", 250, "display.max_columns", 30):
         print(summary.round(3).to_string(index=False))
+
+    print()
+    for line in verdict(summary):
+        print(line)
 
 
 if __name__ == "__main__":
