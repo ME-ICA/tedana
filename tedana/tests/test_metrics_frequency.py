@@ -117,6 +117,13 @@ class TestCalculatePhf:
         assert np.all(phf >= 0)
         assert np.all(phf <= 1)
 
+    def test_one_dimensional_input(self):
+        """A 1-D time series is treated as a single component."""
+        timeseries = np.random.default_rng(7).standard_normal(200)
+        phf = calculate_phf(mixing=timeseries, tr=1.0)
+        assert phf.shape == (1,)
+        np.testing.assert_allclose(phf, calculate_phf(mixing=timeseries[:, np.newaxis], tr=1.0))
+
     def test_exact_fraction(self):
         """PHF equals the share of power above the cutoff, ignoring power at or below f_hp."""
         n_vols, tr = 200, 1.0  # bins every 0.005 Hz
