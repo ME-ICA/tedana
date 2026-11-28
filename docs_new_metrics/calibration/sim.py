@@ -895,9 +895,11 @@ def bootstrap_tests(
     leverage_adjust : bool
         HC2 leverage adjustment of the residuals for ``resample="sieve_pc"``
         (see ``segment_bootstrap``).
-    ar_pool : bool
+    ar_pool : bool or "hybrid"
         Pool the AR coefficients over voxels within each echo for
-        ``resample="sieve_pc"`` (see ``fit_ar_projected``).
+        ``resample="sieve_pc"`` (see ``fit_ar_projected``). ``"hybrid"`` runs the
+        bootstrap twice, and takes the bias correction from per-voxel AR fits and
+        the SEs, covariances and intervals from pooled ones.
     studentized : bool
         Also return studentized (bootstrap-t) SEs and pivot quantiles,
         ``<estimand>_se_t`` and ``<estimand>_t_q`` (see ``studentize``).
@@ -961,29 +963,37 @@ def bootstrap_tests(
         else:
             raise ValueError(f"Unknown weight_mode: {weight_mode}")
 
-    results = []
-    for seg, seg_weights in segments:
-        seg_t = seg.stop - seg.start
-        seg_block = block if block is not None else max(2, int(round(seg_t ** (1 / 3))))
-        results.append(
-            segment_bootstrap(
-                data[:, :, seg],
-                mixing[seg],
-                seg_weights,
-                ops,
-                ops_controls,
-                rng,
-                n_boot,
-                seg_block,
-                circular,
-                resample,
-                ar_order,
-                leverage_adjust,
-                ar_pool,
-                studentized,
-                comp_chunk,
+    def run_segments(pool):
+        results = []
+        for seg, seg_weights in segments:
+            seg_t = seg.stop - seg.start
+            seg_block = block if block is not None else max(2, int(round(seg_t ** (1 / 3))))
+            results.append(
+                segment_bootstrap(
+                    data[:, :, seg],
+                    mixing[seg],
+                    seg_weights,
+                    ops,
+                    ops_controls,
+                    rng,
+                    n_boot,
+                    seg_block,
+                    circular,
+                    resample,
+                    ar_order,
+                    leverage_adjust,
+                    pool,
+                    studentized,
+                    comp_chunk,
+                )
             )
-        )
+
+        return results
+
+    if ar_pool == "hybrid" and resample != "sieve_pc":
+        raise ValueError('ar_pool="hybrid" requires resample="sieve_pc"')
+
+    results = run_segments(True if ar_pool == "hybrid" else bool(ar_pool))
 
     # Average the segments. Draws from different segments are independent, so
     # pairing them by index gives draws of the average.
@@ -991,6 +1001,20 @@ def bootstrap_tests(
     draws = {key: np.mean([r[1][key] for r in results], axis=0) for key in results[0][1]}
     noise = {key: np.mean([r[4][key] for r in results], axis=0) for key in results[0][4]}
     d_analytic_bias = np.mean([r[2]["s0"] - r[2]["t2"] for r in results], axis=0)
+    if ar_pool == "hybrid":
+        # Bias from per-voxel AR, spread from pooled AR. Each estimand is a sum of
+        # per-voxel quadratic forms, so its noise-only mean depends only on each
+        # voxel's own noise (per-voxel AR models it; pooling distorts it when the
+        # voxels' autocorrelation differs), while its variance also depends on the
+        # noise covariance between voxels (which pooled AR keeps better). Shift the
+        # pooled draws and noise draws so their means match the per-voxel ones;
+        # their spread, and everything computed from it, stays pooled.
+        results_pv = run_segments(False)
+        for key in draws:
+            draws_pv = np.mean([r[1][key] for r in results_pv], axis=0)
+            noise_pv = np.mean([r[4][key] for r in results_pv], axis=0)
+            draws[key] = draws[key] + (draws_pv.mean(axis=0) - draws[key].mean(axis=0))
+            noise[key] = noise[key] + (noise_pv.mean(axis=0) - noise[key].mean(axis=0))
 
     bias = {key: draws[key].mean(axis=0) - obs[key] for key in obs}
     out = {}

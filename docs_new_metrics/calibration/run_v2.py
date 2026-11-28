@@ -4,13 +4,14 @@ Usage::
 
     python run_v2.py SPECS_JSON OUT_DIR [--n-shifts K] [--stride S] [--seed N]
         [--n-boot B] [--comp-chunk C] [--runs NAME ...] [--d-min D]
-        [--no-ar-pool] [--summarize-only]
+        [--no-ar-pool | --hybrid] [--summarize-only]
 
 For each run in ``SPECS_JSON`` (see ``real_null.py``), the full-model residuals
 are circularly shifted in time, jointly for all voxels and echoes, so every true
 beta is zero and the true D is zero for any weights. Each null dataset is tested
 twice with ``sim.bootstrap_tests`` (cross-fitting with a 5-volume gap, the
-AR-sieve wild bootstrap with AR coefficients pooled within each echo):
+AR-sieve wild bootstrap with AR coefficients pooled within each echo; with
+``--hybrid``, the bias correction comes from per-voxel AR fits instead):
 
 - ``omega``: the proposed kappa/rho-form weights (``sim.omega_weights``);
 - ``current``: the current Q1's weights, for the effective-rank comparison.
@@ -77,7 +78,7 @@ def run_one(spec, args, rng):
                 weight_fn=sim.omega_weights if kind == "omega" else None,
                 gap=5,
                 comp_chunk=args.comp_chunk,
-                ar_pool=not args.no_ar_pool,
+                ar_pool="hybrid" if args.hybrid else not args.no_ar_pool,
             )
             for c in range(n_comp):
                 rows.append(
@@ -223,11 +224,13 @@ def main():
     parser.add_argument("--comp-chunk", type=int, default=10)
     parser.add_argument("--runs", nargs="+", default=None)
     parser.add_argument("--d-min", type=int, default=60)
-    parser.add_argument("--no-ar-pool", action="store_true")
+    ar_group = parser.add_mutually_exclusive_group()
+    ar_group.add_argument("--no-ar-pool", action="store_true")
+    ar_group.add_argument("--hybrid", action="store_true")
     parser.add_argument("--summarize-only", action="store_true")
     args = parser.parse_args()
 
-    prefix = "v2" if not args.no_ar_pool else "v2_pervoxel"
+    prefix = "v2_hybrid" if args.hybrid else ("v2_pervoxel" if args.no_ar_pool else "v2")
     details_path = op.join(args.out_dir, f"{prefix}_details.tsv")
     if not args.summarize_only:
         logging.disable(logging.WARNING)
