@@ -1979,3 +1979,109 @@ The spread of the bootstrap bias across the 5 shifts (SD/√5) is 0.17 SE
 from pooled AR, then check it with `shift_exact.py` on the three DIVA runs and
 rerun V1 (SE) and V2 (size). The remaining −0.3 SE needs one of the other
 candidates; the cheapest to test is a longer AR order on the same run.
+
+### Hybrid bootstrap in the exact check (2026-11-28): a smaller, uniform gap
+
+`sim.bootstrap_tests(ar_pool="hybrid")` runs the bootstrap with both AR fits.
+It shifts the pooled draws (and noise-only draws) so their means match the
+per-voxel ones, so the bias correction comes from per-voxel AR and the SE,
+d–m covariance, intervals and gate stay pooled. On a simulated dataset with
+the same seed, the hybrid's `d_se`, `m_se` and `dm_cov` equal the pooled ones
+exactly, and its mean bias correction is within 0.01 SE of the per-voxel one
+(the simulator's AR is the same in every voxel).
+
+`shift_exact.py --hybrid` on the three DIVA runs, same settings as the pooled
+check. Mean exact − bootstrap difference over components, in SE units (in
+parentheses, the fraction of components with a negative difference):
+
+| Run (dof per half) | Weights | Pooled | Per-voxel | Hybrid |
+|---|---|---|---|---|
+| Bubbles ses-03 EIRT (99) | cross-fitted | −0.98 (0.96) | −0.31 (0.83) | **−0.30** (0.81) |
+| | fixed | −0.91 (0.96) | −0.38 (0.94) | **−0.37** (0.94) |
+| Bubbles ses-01 arithmetic (99) | cross-fitted | −0.62 (0.85) | | **−0.25** (0.85) |
+| | fixed | −0.45 (0.81) | | **−0.29** (0.98) |
+| Buttercup ses-04 SORPF (60) | cross-fitted | −0.12 (0.67) | | **−0.20** (0.95) |
+| | fixed | −0.08 (0.76) | | **−0.14** (0.92) |
+
+The exact SD / SE is 0.95–1.04 with cross-fitted weights and 0.87–0.90 with
+fixed ones, unchanged from the pooled check, because the SE is the pooled one.
+The MC error of each component's bootstrap bias is about 0.15 SE (cross-fitted)
+and 0.08 SE (fixed); the means over components are much more precise.
+
+**Reading.**
+
+- **The hybrid reproduces the per-voxel bias correction** on Bubbles ses-03
+  (−0.30 against −0.31), as designed, while keeping the pooled SE.
+- **The gap is now small and nearly the same on every run**: −0.14 to −0.37
+  SE, against −0.08 to −0.98 with pooled AR. The two runs with large pooled
+  gaps shrink by 60–70%. On Buttercup, where pooled AR was already close, the
+  hybrid is slightly worse (−0.20 against −0.12), and its gap is more
+  consistently negative across components.
+- **What remains is systematic, not noise**: the same sign on every run and
+  both weightings, with 81–98% of components negative. Since the fixed
+  weights show it too, it is not dependence between the halves. That leaves
+  the AR noise model (order, or something AR does not capture) and the null
+  construction (circular shifts), which this check cannot tell apart.
+- **Expected effect on V2.** With SD(z) ≈ 1 and a mean of −0.25, the two-sided
+  rejection is about 0.057; with −0.35, about 0.065. The hybrid may pass V2's
+  point criterion on some strata but probably not every stratum's interval.
+- Caveats as before: three runs, a ratio of means rather than a mean z.
+
+**Next.** Rerun V2 with `--hybrid` for the false-positive rate, which costs
+about twice the pooled V2 run. V1 needs no rerun for the SE: the hybrid's SE is
+the pooled SE exactly. The bias correction does change in V1, but its AR is
+the same in every voxel, so per-voxel and pooled fits agree there. Separately,
+test a longer AR order on Bubbles ses-03, the cheapest probe of the remaining
+−0.3 SE.
+
+### V2 with the hybrid bootstrap (2026-11-28): passes where assessable, still not assessable overall
+
+`run_v2.py --hybrid`, same 15 runs, seed and settings as the pooled V2 (3
+shifts per run, 199 draws, stride 2, d_min = 60). ω weights, estimable
+components only; intervals from resampling runs:
+
+| Stratum | Estimable runs | Reject, pooled | Reject, hybrid | Mean z, pooled → hybrid | SD(z), pooled → hybrid |
+|---|---|---|---|---|---|
+| all | 7 | 0.057 [0.030, 0.096] | **0.042** [0.026, 0.059] | −0.34 → −0.25 | 0.99 → 0.93 |
+| 4 echoes | 5 | 0.067 [0.040, 0.110] | **0.049** [0.035, 0.067] | −0.37 → −0.27 | 1.02 → 0.95 |
+| 5 echoes | 2 | 0.017 [0.015, 0.020] | 0.017 [0.010, 0.022] | −0.19 → −0.18 | 0.83 → 0.86 |
+| full scans | 6 | 0.060 [0.033, 0.102] | **0.045** [0.031, 0.063] | −0.35 → −0.26 | 1.00 → 0.94 |
+| short scans | 1 | 0.020 | 0.010 | −0.21 → −0.17 | 0.81 → 0.85 |
+
+Per run (mean z, rejection), pooled → hybrid: Bubbles ses-03 EIRT −0.90, 0.160
+→ −0.60, 0.069; Bubbles ses-01 arithmetic −0.55, 0.076 → −0.25, 0.028; Blossom
+PST −0.37, 0.050 → −0.26, 0.075; Buttercup ses-02 −0.27 → −0.21 (0.052 both);
+Buttercup ses-04 −0.06 → −0.13 (0.031 both); PAFIN −0.18 → −0.19; motor sub-01
+−0.21 → −0.17. The fraction not estimable is unchanged (58%), and no null
+component passes the M gate (as it should not: the true M is zero).
+
+Verdict (`run_v2.py`): **NOT ASSESSABLE** for both weightings. No assessable
+stratum fails, but 3 echoes is missing (no 3-echo run in the set), and short
+scans has only one estimable run.
+
+**Reading.**
+
+- **The hybrid fixes the rejection rate where V2 can measure it.** Every
+  assessable stratum is now at or below 0.05, against 0.057–0.067 with pooled
+  AR. The worst run (Bubbles ses-03) falls from 0.160 to 0.069, consistent
+  with the exact check.
+- **It passes partly by being conservative, not only by being unbiased.**
+  Mean z is still negative on every run but one (−0.13 to −0.60; −0.25
+  overall), as the exact check predicted. SD(z) also fell, to 0.93 (the SE
+  is the pooled SE, so the bias-corrected D values themselves spread less;
+  why is not yet clear). A
+  two-sided test with a mean shift of −0.25 would reject about 0.057 with
+  SD(z) = 1; it rejects 0.042 here because the spread is smaller. Rejection at
+  0.05 hides a one-sided bias: one-sided tests, and the Fieller interval for
+  δ, would be miscalibrated toward negative D.
+- 4 echoes passes on its point estimate (0.049), but its interval reaches
+  0.067, so it is not a clear pass.
+- **V2 cannot pass as specified with this run set.** The 3-echo stratum needs
+  3-echo runs, and short scans need more estimable data (92% of short-scan
+  components are below d_min = 60). Both blockers are in the data
+  requirement, not the bias correction.
+
+**Next.** (1) Find the remaining −0.25 SE. The cheapest probe is a longer AR
+order in the exact check on Bubbles ses-03. (2) Add 3-echo runs to the V2
+set. (3) Lower the data requirement, the second blocker in the revised
+strategy, so short scans become assessable.
