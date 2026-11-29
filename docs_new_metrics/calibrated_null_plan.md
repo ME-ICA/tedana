@@ -2085,3 +2085,55 @@ scans has only one estimable run.
 order in the exact check on Bubbles ses-03. (2) Add 3-echo runs to the V2
 set. (3) Lower the data requirement, the second blocker in the revised
 strategy, so short scans become assessable.
+
+### Longer AR order in the exact check (2026-11-28): makes the gap larger
+
+`fit_ar_projected` now fits orders above 2 by fixed-point iteration
+(`fit_ar_projected_iterative`). It moves the noise autocorrelation target by
+the remaining mismatch and refits by Durbin–Levinson. Checks: at AR(2) it
+agrees with the grid fit to within the grid's spacing (median difference
+0.008); on simulated AR(3) noise refit on 40 components, the pooled fit
+recovers (0.389, 0.149, 0.194) against a true (0.40, 0.15, 0.20), where plain
+Yule–Walker gives (0.28, 0.14, 0.15).
+
+A first AR(4) run was broken, not informative. A few per-voxel fits had a
+root of modulus 1.0 (clipping the partial autocorrelations at 0.97 does not
+bound the roots at order 4), and a few did not converge. These made the
+sieve's AR recursion blow up: bias errors up to +17 SE, with MC error about
+10 SE. Series with a root modulus ≥ 0.98, or a mismatch above 1e-3, now fall
+back to their AR(2) grid fit: 0.15–0.7% of per-voxel series on this run,
+and no pooled ones.
+
+Hybrid exact check on Bubbles ses-03 EIRT, same settings. Mean exact −
+bootstrap difference in SE units (fraction of components negative):
+
+| Weights | Hybrid AR(2) | Hybrid AR(4) |
+|---|---|---|
+| cross-fitted | −0.30 (0.81) | **−0.49** (1.00) |
+| fixed | −0.37 (0.94) | **−0.54** (0.98) |
+
+The bootstrap bias moves from −0.20 to −0.02 SE (cross-fitted) and from +0.54
+to +0.70 (fixed), away from the exact bias (−0.51 and +0.15).
+
+**Reading.**
+
+- **A longer AR order is not the fix.** It increases the gap by about 0.2 SE
+  for both weightings. Real-data AR coefficients beyond lag 2 are small
+  (medians −0.01 to −0.02), so the change comes mostly from noisier
+  per-voxel fits (4 coefficients from about 150 points), not from
+  autocorrelation that AR(2) missed. AR(2) stays the default.
+- **That leaves the null construction as the leading candidate.** The V2 null
+  noise is the full-model residual, rolled in time: noise that was already
+  projected off the C components (rank T − C, not stationary AR noise),
+  shifted, then refit on each half. The bootstrap models fresh stationary AR
+  noise projected once. The two can differ in their noise-only mean, by an
+  amount that grows with C / T, and this check cannot separate that from an
+  error in the bootstrap. If it is the null construction, the remaining
+  −0.25 SE in V2 is an artifact of the test bed, not a bias of the method on
+  real data.
+
+**Next.** The simulator test of the null construction (already on the list):
+in simulated data with known AR noise, compare the bootstrap's bias on fresh
+noise with its bias on the rolled full-model residuals of the same data. If
+the rolled residuals reproduce a gap of about −0.3 SE that fresh noise does
+not, the gap is the null's.

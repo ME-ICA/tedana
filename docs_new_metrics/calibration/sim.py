@@ -570,20 +570,113 @@ def residual_lag_operator(mixing, max_lag):
 
 
 def ar_acf(phi, n_lags):
-    """Autocorrelations at lags 0..n_lags-1 for AR(1) or AR(2) coefficient rows (G, p)."""
+    """Autocorrelations at lags 0..n_lags-1 for stationary AR coefficient rows (G, p)."""
     n_grid, order = phi.shape
-    rho = np.zeros((n_grid, n_lags))
+    rho = np.zeros((n_grid, max(n_lags, order + 1)))
     rho[:, 0] = 1.0
     if order == 1:
-        rho[:, 1:] = phi[:, :1] ** np.arange(1, n_lags)[None, :]
-    elif order == 2:
-        rho[:, 1] = phi[:, 0] / (1 - phi[:, 1])
-        for j in range(2, n_lags):
-            rho[:, j] = phi[:, 0] * rho[:, j - 1] + phi[:, 1] * rho[:, j - 2]
-    else:
-        raise ValueError("Only AR(1) and AR(2) are supported.")
+        rho[:, 1:] = phi[:, :1] ** np.arange(1, rho.shape[1])[None, :]
+        return rho[:, :n_lags]
 
-    return rho
+    if order == 2:
+        rho[:, 1] = phi[:, 0] / (1 - phi[:, 1])
+        first = 2
+    else:
+        # Yule-Walker equations for lags 1..p: rho_k = sum_j phi_j rho_|k - j|,
+        # with rho_0 = 1, as a linear system in rho_1..rho_p.
+        lhs = np.broadcast_to(np.eye(order), (n_grid, order, order)).copy()
+        rhs = np.zeros((n_grid, order))
+        for k in range(1, order + 1):
+            for j in range(1, order + 1):
+                lag = abs(k - j)
+                if lag == 0:
+                    rhs[:, k - 1] += phi[:, j - 1]
+                else:
+                    lhs[:, k - 1, lag - 1] -= phi[:, j - 1]
+
+        rho[:, 1 : order + 1] = np.linalg.solve(lhs, rhs[..., None])[..., 0]
+        first = order + 1
+
+    for j in range(first, rho.shape[1]):
+        rho[:, j] = sum(phi[:, k - 1] * rho[:, j - k] for k in range(1, order + 1))
+
+    return rho[:, :n_lags]
+
+
+def max_root_modulus(phi):
+    """Largest companion-matrix eigenvalue modulus of AR coefficient rows (S, p)."""
+    order = phi.shape[1]
+    companion = np.zeros((len(phi), order, order))
+    companion[:, 0, :] = phi
+    if order > 1:
+        companion[:, np.arange(1, order), np.arange(order - 1)] = 1.0
+
+    return np.max(np.abs(np.linalg.eigvals(companion)), axis=1)
+
+
+def pacf_to_ar(pacf):
+    """AR coefficients from partial autocorrelations (Levinson-Durbin), rows (S, p)."""
+    order = pacf.shape[1]
+    phi = np.zeros_like(pacf)
+    for k in range(order):
+        prev = phi[:, :k].copy()
+        phi[:, k] = pacf[:, k]
+        phi[:, :k] = prev - pacf[:, k : k + 1] * prev[:, ::-1]
+
+    return phi
+
+
+def acf_to_pacf(rho):
+    """Partial autocorrelations from autocorrelations at lags 1..p, rows (S, p).
+
+    Durbin-Levinson; a target that is not a valid autocorrelation sequence gives
+    partial autocorrelations outside (-1, 1), which the caller clips.
+    """
+    n_s, order = rho.shape
+    full = np.column_stack([np.ones(n_s), rho])
+    phi = np.zeros((n_s, order))
+    pacf = np.zeros((n_s, order))
+    var = np.ones(n_s)
+    for k in range(order):
+        num = full[:, k + 1] - np.sum(phi[:, :k] * full[:, k:0:-1], axis=1)
+        a = np.clip(num / var, -0.97, 0.97)
+        pacf[:, k] = a
+        prev = phi[:, :k].copy()
+        phi[:, k] = a
+        phi[:, :k] = prev - a[:, None] * prev[:, ::-1]
+        var = var * (1 - a**2)
+
+    return pacf
+
+
+def fit_ar_projected_iterative(obs_ratio, a, n_t, n_iter=30):
+    """Projection-corrected AR(p) fit for any order, by fixed-point iteration.
+
+    Find AR coefficients whose implied residual autocorrelation ratios
+    (``rho(phi) @ a.T``, normalized by lag 0) match ``obs_ratio`` (S, p). Each
+    step moves the noise autocorrelation target by the remaining mismatch and
+    refits by Durbin-Levinson, with partial autocorrelations clipped to
+    [-0.97, 0.97] so every fit is stationary.
+
+    Returns
+    -------
+    phi : (S, p) array
+    rho : (S, n_t) array
+        The noise autocorrelations of ``phi``.
+    pred : (S, p + 1) array
+        Expected residual autocovariances per unit noise variance.
+    """
+    target = obs_ratio.copy()
+    for _ in range(n_iter):
+        phi = pacf_to_ar(acf_to_pacf(target))
+        rho = ar_acf(phi, n_t)
+        pred = rho @ a.T
+        miss = obs_ratio - pred[:, 1:] / pred[:, :1]
+        target = target + miss
+
+    phi = pacf_to_ar(acf_to_pacf(target))
+    rho = ar_acf(phi, n_t)
+    return phi, rho, rho @ a.T
 
 
 def ar_grid(order):
@@ -603,7 +696,8 @@ def fit_ar_projected(resid, mixing, order, pool=False):
     For every voxel-echo series, choose the AR coefficients whose implied residual
     autocorrelations (noise autocovariances passed through ``residual_lag_operator``)
     best match the residuals' observed autocorrelations at lags 1..order. The noise
-    variance then follows from the lag-0 match.
+    variance then follows from the lag-0 match. Orders 1 and 2 search a grid of
+    stationary coefficients; higher orders use ``fit_ar_projected_iterative``.
 
     With ``pool=True``, the residual autocorrelations are averaged over voxels
     within each echo before matching, so every voxel of an echo gets the same AR
@@ -620,11 +714,6 @@ def fit_ar_projected(resid, mixing, order, pool=False):
     """
     n_t = resid.shape[2]
     a = residual_lag_operator(mixing, order)
-    grid = ar_grid(order)
-    rho = ar_acf(grid, n_t)
-    pred = rho @ a.T  # (G, order + 1): E[c_k] / gamma0
-    pred_ratio = pred[:, 1:] / pred[:, :1]
-
     c = np.stack(
         [np.sum(resid[..., : n_t - k] * resid[..., k:], axis=2) / n_t for k in range(order + 1)],
         axis=-1,
@@ -634,13 +723,36 @@ def fit_ar_projected(resid, mixing, order, pool=False):
         obs_ratio = np.broadcast_to(obs_ratio.mean(axis=0, keepdims=True), obs_ratio.shape)
 
     obs_ratio = obs_ratio.reshape(-1, order)
+    shape = resid.shape[:2]
+    if order > 2:
+        # No grid in more than two dimensions: fit by fixed-point iteration.
+        phi, rho, pred = fit_ar_projected_iterative(obs_ratio, a, n_t)
+        # Near-unit-root or unconverged fits make the sieve's AR recursion blow
+        # up, and a few such series dominate a sum over voxels. Those series get
+        # their AR(2) grid fit instead (zero coefficients beyond lag 2).
+        miss = np.max(np.abs(obs_ratio - pred[:, 1:] / pred[:, :1]), axis=1)
+        bad = (max_root_modulus(phi) >= 0.98) | (miss > 1e-3)
+        if bad.any():
+            phi2 = fit_ar_projected(resid, mixing, 2, pool=pool)[0].reshape(-1, 2)
+            phi[bad] = 0.0
+            phi[bad, :2] = phi2[bad]
+            rho[bad] = ar_acf(phi[bad], n_t)
+            pred[bad] = rho[bad] @ a.T
+
+        gamma0 = c[..., 0] / pred[:, 0].reshape(shape)
+        sigma2 = gamma0 * (1 - np.sum(phi * rho[:, 1 : order + 1], axis=1)).reshape(shape)
+        return phi.reshape(*shape, order), gamma0, sigma2
+
+    grid = ar_grid(order)
+    rho = ar_acf(grid, n_t)
+    pred = rho @ a.T  # (G, order + 1): E[c_k] / gamma0
+    pred_ratio = pred[:, 1:] / pred[:, :1]
     best = np.empty(len(obs_ratio), dtype=int)
     for start in range(0, len(obs_ratio), 500):
         chunk = obs_ratio[start : start + 500]
         dist = np.sum((chunk[:, None, :] - pred_ratio[None, :, :]) ** 2, axis=2)
         best[start : start + 500] = np.argmin(dist, axis=1)
 
-    shape = resid.shape[:2]
     phi = grid[best].reshape(*shape, order)
     gamma0 = c[..., 0] / pred[best, 0].reshape(shape)
     sigma2 = gamma0 * (1 - np.sum(grid[best] * rho[best, 1 : order + 1], axis=1)).reshape(shape)

@@ -3,7 +3,8 @@
 Usage::
 
     python shift_exact.py SPECS_JSON OUT_TSV --runs NAME ... [--boot-shifts K]
-        [--stride S] [--n-boot B] [--seed N] [--no-ar-pool | --hybrid]
+        [--stride S] [--n-boot B] [--seed N] [--ar-order P]
+        [--no-ar-pool | --hybrid]
 
 On the circular-shift null of ``run_v2.py`` every true beta is zero, so the true
 D is zero and the bias of the uncorrected (observed) D is its mean over the null.
@@ -109,6 +110,7 @@ def run_one(spec, args, rng):
                 weight_fn=sim.omega_weights if key == "crossfit" else fixed_fn,
                 gap=GAP,
                 comp_chunk=10,
+                ar_order=args.ar_order,
                 ar_pool="hybrid" if args.hybrid else not args.no_ar_pool,
             )
             obs = exact[key][shift - 1]  # row i is shift i + 1
@@ -150,6 +152,7 @@ def main():
     parser.add_argument("--stride", type=int, default=2)
     parser.add_argument("--n-boot", type=int, default=199)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--ar-order", type=int, default=2)
     ar_group = parser.add_mutually_exclusive_group()
     ar_group.add_argument("--no-ar-pool", action="store_true")
     ar_group.add_argument("--hybrid", action="store_true")
