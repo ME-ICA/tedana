@@ -270,6 +270,35 @@ def _get_parser():
         default=None,
     )
     decomposition_args.add_argument(
+        "--slice-timing",
+        dest="slice_timing",
+        metavar="FILE or FLOAT",
+        nargs="+",
+        help=(
+            "Slice acquisition information, needed by decision trees that use the slice-group "
+            "metrics (e.g., demo_slice_group). "
+            "Either the raw data's BIDS JSON sidecar (SliceTiming, SliceEncodingDirection, and, "
+            "if SliceTiming is absent, MultibandAccelerationFactor are read) or the slice "
+            "acquisition times in seconds, along the third axis. "
+            "The data must still be in the acquisition grid (e.g., fMRIPrep's run or boldref "
+            "space), not resampled to another space."
+        ),
+        default=None,
+    )
+    decomposition_args.add_argument(
+        "--slice-time-reference",
+        dest="slice_time_reference",
+        metavar="FLOAT",
+        type=float,
+        help=(
+            "If slice-timing correction was applied to the data, the time in seconds to which "
+            "slices were shifted (fMRIPrep writes it as StartTime in the preprocessed BOLD "
+            "sidecar). Used to remove the expected effect of slice-timing correction from the "
+            "slice-group metrics."
+        ),
+        default=None,
+    )
+    decomposition_args.add_argument(
         "--ica-method",
         "--ica_method",
         dest="ica_method",
@@ -456,6 +485,8 @@ def tedana_workflow(
     n_independent_echos=None,
     tree="tedana_orig",
     external_regressors=None,
+    slice_timing=None,
+    slice_time_reference=None,
     ica_method=DEFAULT_ICA_METHOD,
     n_robust_runs=DEFAULT_N_ROBUST_RUNS,
     tedpca="aic",
@@ -547,6 +578,14 @@ def tedana_workflow(
         The file must be a TSV file with the same number of rows as the number of volumes in
         the input data. Each column in the file will be treated as a separate regressor.
         Default is None.
+    slice_timing : :obj:`str`, :obj:`list` of :obj:`float`, or None, optional
+        Path to the raw data's BIDS JSON sidecar, or slice acquisition times in seconds along the
+        third axis. Required by decision trees that use the slice-group metrics.
+        The data must be in the acquisition grid. Default is None.
+    slice_time_reference : :obj:`float` or None, optional
+        If slice-timing correction was applied, the time in seconds to which slices were shifted.
+        Used to remove the expected effect of slice-timing correction from the slice-group
+        metrics. Default is None.
     ica_method : {'fastica', 'robustica'}, optional
         The applied ICA method. fastica runs FastICA from sklearn
         once with the seed value. 'robustica' will run
@@ -768,6 +807,21 @@ def tedana_workflow(
             "to correct your TR to the value it should be."
         )
 
+    slice_info = None
+    slice_metrics = {"slice_group_F", "slice_group_p", "slice_group_amp"}
+    if slice_timing is not None:
+        slice_info = metrics.slices.load_slice_info(
+            slice_timing=slice_timing,
+            n_slices_by_axis=ref_img.shape[:3],
+            tr=img_t_r,
+            slice_time_reference=slice_time_reference,
+        )
+    elif slice_metrics.intersection(selector.necessary_metrics):
+        raise ValueError(
+            "The decision tree uses slice-group metrics, which require slice timing "
+            "information (slice_timing / --slice-timing)."
+        )
+
     if mixing_file is not None and op.isfile(mixing_file):
         mixing_file = op.abspath(mixing_file)
         # Allow users to re-run on same folder
@@ -935,6 +989,7 @@ def tedana_workflow(
                 external_regressors=external_regressors,
                 external_regressor_config=selector.tree["external_regressor_config"],
                 seed=metric_seed,
+                slice_info=slice_info,
             )
             LGR.info("Selecting components from ICA results")
             selector = selection.automatic_selection(
@@ -997,6 +1052,7 @@ def tedana_workflow(
             external_regressors=external_regressors,
             external_regressor_config=selector.tree["external_regressor_config"],
             seed=fixed_seed,
+            slice_info=slice_info,
         )
         selector = selection.automatic_selection(
             component_table,

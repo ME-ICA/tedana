@@ -17,6 +17,7 @@ from tedana.metrics._utils import (
     flip_components,
 )
 from tedana.metrics.frequency import calculate_hfc
+from tedana.metrics.slices import calculate_slice_group_structure
 from tedana.stats import getfbounds, voxelwise_univariate_zstats
 
 LGR = logging.getLogger("GENERAL")
@@ -39,6 +40,7 @@ def generate_metrics(
     external_regressor_config: Union[List[Dict], None] = None,
     seed: int = 0,
     metrics: Union[List[str], None] = None,
+    slice_info: Union[Dict, None] = None,
 ) -> Tuple[pd.DataFrame, npt.NDArray]:
     """Fit TE-dependence and -independence models to components.
 
@@ -79,6 +81,11 @@ def generate_metrics(
         Random seed for metrics that use random sampling. Default is 0.
     metrics : list
         List of metrics to return
+    slice_info : dict or None, optional
+        Slice-acquisition information from :func:`tedana.metrics.slices.load_slice_info`.
+        Required when ``metrics`` includes the slice-group metrics
+        (``slice_group_F``, ``slice_group_p``, ``slice_group_amp``).
+        The data must be in the acquisition grid. Default is None.
 
     Returns
     -------
@@ -430,6 +437,28 @@ def generate_metrics(
         LGR.info("Calculating high-frequency content (HFC)")
         component_table["HFC"] = calculate_hfc(mixing=mixing, tr=tr)
 
+    slice_metrics = ("slice_group_F", "slice_group_p", "slice_group_amp")
+    if any(metric in required_metrics for metric in slice_metrics):
+        if slice_info is None:
+            raise ValueError("slice_info must be provided to compute the slice-group metrics.")
+
+        LGR.info("Calculating slice-acquisition group structure")
+        RepLGR.info(
+            "Slice-acquisition structure was measured for each component by testing whether "
+            "the detrended per-slice energy of its standardized parameter estimate map differed "
+            "between groups of simultaneously acquired slices (one-way ANOVA)."
+        )
+        (
+            component_table["slice_group_F"],
+            component_table["slice_group_p"],
+            component_table["slice_group_amp"],
+        ) = calculate_slice_group_structure(
+            maps=metric_maps["map weight"],
+            mask=mask_img,
+            slice_info=slice_info,
+            mixing=mixing,
+        )
+
     # External regressor-based metrics
     if external_regressors is not None and external_regressor_config is not None:
         # external_regressor_names = external_regressors.columns.tolist()
@@ -511,6 +540,9 @@ def generate_metrics(
         "varex kappa ratio",
         "d_table_score_scrub",
         "HFC",
+        "slice_group_F",
+        "slice_group_p",
+        "slice_group_amp",
         "max_rp_corr",
         "external fit",
         "classification",
@@ -799,6 +831,37 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
             ),
             "Units": "arbitrary",
         }
+
+    if "slice_group_F" in component_table:
+        metric_metadata["slice_group_F"] = {
+            "LongName": "Slice-acquisition group F-statistic",
+            "Description": (
+                "One-way ANOVA F-statistic testing whether the detrended log energy per slice of "
+                "the component's standardized parameter estimate map differs between groups of "
+                "simultaneously acquired slices. High values indicate slice-structured artifact "
+                "(horizontal striping)."
+            ),
+            "Units": "arbitrary",
+        }
+
+    if "slice_group_p" in component_table:
+        metric_metadata["slice_group_p"] = {
+            "LongName": "Slice-acquisition group p-value",
+            "Description": "P-value of the slice-acquisition group F-statistic.",
+            "Units": "arbitrary",
+        }
+
+    if "slice_group_amp" in component_table:
+        metric_metadata["slice_group_amp"] = {
+            "LongName": "Slice-acquisition group amplitude",
+            "Description": (
+                "Standard deviation across slice-acquisition groups of the group-mean detrended "
+                "log energy per slice. This is the effect size of the slice-group structure: "
+                "0.3 means map energy varies by roughly 30% between groups."
+            ),
+            "Units": "log energy",
+        }
+
     if "Var Exp of rejected to accepted" in component_table:
         metric_metadata["Var Exp of rejected to accepted"] = {
             "LongName": "100*R2 of fit of rejected to accepted mixing matrix time series",
