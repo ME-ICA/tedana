@@ -10,7 +10,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from tedana import io, utils
-from tedana.metrics import dependence, external
+from tedana.metrics import dependence, external, spatial
 from tedana.metrics._utils import (
     dependency_resolver,
     determine_signs,
@@ -401,6 +401,24 @@ def generate_metrics(
             proportion_threshold=proportion_threshold,
         )
 
+    if "edge_t" in required_metrics:
+        LGR.info("Calculating edge enrichment (edge_t)")
+        RepLGR.info(
+            "Edge enrichment (edge_t) was calculated for each component as the share of the "
+            "component's squared standardized parameter estimates, scaled by each voxel's "
+            "residual variance, in the outer voxel layer of the brain mask, divided by that "
+            "layer's share of voxels, following the edge features of FIX "
+            "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}."
+        )
+        brain_mask_img = io_generator.mask if io_generator.mask is not None else mask_img
+        component_table["edge_t"] = spatial.calculate_edge_t(
+            data_optcom=data_optcom,
+            mixing=mixing,
+            weights=metric_maps["map weight"],
+            mask_img=mask_img,
+            brain_mask_img=brain_mask_img,
+        )
+
     # Composite metrics
     if "d_table_score" in required_metrics:
         LGR.info("Calculating decision table score")
@@ -511,6 +529,7 @@ def generate_metrics(
         "varex kappa ratio",
         "d_table_score_scrub",
         "HFC",
+        "edge_t",
         "max_rp_corr",
         "external fit",
         "classification",
@@ -796,6 +815,20 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
                 "spectrum of the component reaches 50 % of its total power above 0.01 Hz. "
                 "Values near 1 indicate a component dominated by high-frequency content "
                 "(likely noise); values near 0 indicate a low-frequency, BOLD-like component."
+            ),
+            "Units": "arbitrary",
+        }
+    if "edge_t" in component_table:
+        metric_metadata["edge_t"] = {
+            "LongName": "Edge enrichment",
+            "Description": (
+                "The share of the component's squared standardized parameter estimates, "
+                "each divided by the voxel's residual variance after fitting all components, "
+                "that falls in the outer voxel layer of the brain mask, divided by that "
+                "layer's share of voxels. "
+                "Maps without spatial structure have values near 1. "
+                "Higher values indicate that the component is concentrated at the edge of the "
+                "brain, as is common for motion artifacts."
             ),
             "Units": "arbitrary",
         }

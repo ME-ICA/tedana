@@ -180,6 +180,35 @@ though there is no reason to believe that ME-fMRI components would have differen
 frequency characteristics than single-echo components.
 
 
+edge_t
+======
+:func:`tedana.metrics.spatial.calculate_edge_t`
+
+Edge enrichment measures how much of a component's spatial map lies in the outer voxel
+layer of the brain mask, an area where head-motion artifacts are common.
+It follows the edge features of FIX :footcite:p:`salimi2014automatic` and the
+"edge fraction" of ICA-AROMA :footcite:p:`pruim2015ica`.
+
+Each voxel's squared standardized parameter estimate is divided by the voxel's residual
+variance after all components have been fit, which makes it proportional to a squared
+t-statistic.
+``edge_t`` is the share of this squared-t energy in the rim
+(voxels that share a face with a voxel outside the workflow's base brain mask)
+divided by the rim's share of voxels.
+The base mask is used, rather than the adaptive mask,
+so that holes from signal dropout do not count as edges.
+Only voxels in the mask used for the other component metrics enter the calculation,
+so rim voxels lost to signal dropout are left out.
+
+Scaling by the residual variance is what gives ``edge_t`` a stable reference:
+maps without spatial structure have values near 1.
+Without the scaling, such maps fall well below 1,
+because the components explain most of the variance at the edge of the brain.
+Most real components exceed 1, though,
+so the noise reference does not by itself define a classification threshold.
+Any decision-tree threshold based on this metric must be considered experimental.
+
+
 max_rp_corr
 ===========
 :func:`tedana.metrics.external.calculate_max_rp_corr`
@@ -200,7 +229,8 @@ association between the component and at least one expanded regressor.
 This metric is taken from ICA-AROMA :footcite:p:`pruim2015ica`,
 but the corresponding classification step cannot be reproduced within tedana,
 as ICA-AROMA combines this metric with its "edge fraction" metric,
-which has not been implemented in tedana.
+which tedana does not implement.
+``edge_t`` is a related, but not equivalent, measure of edge concentration.
 As such, any decision-tree thresholds based on this metric must be considered experimental.
 
 

@@ -118,6 +118,7 @@ API
    collect
    dependence
    external
+   spatial
 
 
 .. _api_selection_ref:
