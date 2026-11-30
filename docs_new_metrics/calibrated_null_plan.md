@@ -2466,3 +2466,68 @@ That says whether the bias comes from the noise model's form or from
 estimating it per voxel. It decides whether the fix is a better per-voxel
 model, shrinking per-voxel fits toward the pooled ones, or a bias estimate
 that does not go through a fitted model.
+
+## Oracle check of the sieve's bias (2026-11-30)
+
+In the simulator the noise covariance is known, so the bias of D on fresh noise
+can be computed exactly. With weights from the other half,
+E[D_half] = Σ_v w_v tr(A_v Cov(b_v)), where A_v = P_S0 − P_T2 and Cov(b_v)
+follows from the noise model and the half's design. The script is a scratchpad
+script, `oracle_check.py`. Settings: 8 datasets per noise setting, with the V2
+dimensions (4 DIVA echoes, 300 volumes, 48 components). Each dataset had 150
+fresh realizations, and the sieve was run on 10 of them. The sieve's bias is
+computed exactly over the signs (one draw per time point, each with a single
++1 sign), so it has no Monte Carlo error.
+
+The quantities compared:
+
+- **exact:** the mean observed D over realizations.
+- **oracle:** the true E[D], with each realization's own cross-fitted weights.
+- **population sieve:** what the per-echo AR(2) sieve would give with infinite
+  data. Each echo's AR(2) is the Yule-Walker fit to that echo's true
+  autocorrelation. Innovations are shared across echoes at the same time point,
+  as in the bootstrap.
+- **per-voxel, pooled and rotated sieve:** the sieve's expected bias from
+  per-voxel, pooled, and echo-rotated (other-half basis) AR fits.
+
+All values are in units of the SD of D over realizations (about the bootstrap
+SE). Means are over datasets, with the SE over datasets in parentheses.
+
+| Difference | V1 settings | Shared T2* noise |
+|---|---|---|
+| exact − oracle | +0.008 (0.004) | +0.003 (0.006) |
+| oracle − population sieve (model shape) | −0.001 (0.001) | −0.13 (0.01) |
+| population sieve − per-voxel sieve (estimation) | −0.07 (0.01) | −0.16 (0.01) |
+| oracle − per-voxel sieve (total, the hybrid's bias) | −0.07 (0.01) | −0.29 (0.02) |
+| oracle − pooled sieve | −0.04 (0.01) | −0.51 (0.03) |
+| oracle − rotated sieve | −0.03 (0.01) | −0.21 (0.01) |
+
+**Reading.**
+
+- **The oracle is right.** It matches the exact bias to within 0.01 in both
+  settings. The total per-voxel sieve gap with shared noise (−0.29)
+  reproduces the null-construction fresh gap (−0.26).
+- **About half of the gap is the model's shape.** A per-echo AR(2) with shared
+  innovations cannot represent slow noise shared across echoes on top of fast
+  noise that is not shared (−0.13). Under the V1 settings every echo has the
+  same AR(1), so the model is exact there (−0.001).
+- **The other half is estimation, and it is a bias, not noise.** Per-voxel AR
+  fits from about 100 volumes underestimate the bias by 0.07 (V1) to 0.16
+  (shared) SE. Estimation noise in the fits does not average out over voxels,
+  because the bias is a non-linear function of the AR coefficients.
+- **Pooling trades one error for another.** It removes most of the estimation
+  bias when voxels are alike (V1: −0.04). It is much worse when the shared
+  noise's amplitude varies over voxels (−0.51).
+- **Rotation helps a little** (−0.29 to −0.21), mostly with the model shape.
+
+**What this points to.** E[D] is linear in the noise autocovariances: with
+Γ_v(k) the echo cross-covariance at lag k,
+Cov(b_vc) = Σ_k Γ_v(k) Σ_t d_tc d_(t+k)c. So a bias estimate that is linear
+in the residuals' sample cross-covariances needs no fitted model. Each Γ_v(k)
+would be projection-corrected, which is the same operator as
+`residual_lag_operator`, applied to every echo pair. Such an estimate has no
+model-shape error. Its per-voxel noise is unbiased, so it averages out in the
+weighted sum over voxels. The costs are a truncation lag (with a taper), and an
+inversion of the projection operator over that many lags, which may be poorly
+conditioned. Next: build that estimator and run the same oracle comparison,
+with the truncation lag as the parameter to choose.
