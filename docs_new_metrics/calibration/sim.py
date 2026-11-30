@@ -44,6 +44,16 @@ class Condition:
     echo_sd_growth: float = 0.0  # noise SD at the last echo is (1 + growth) x the first
     echo_corr: float = 0.0  # correlation of noise across echoes
     temporal_ar: float = 0.0  # AR(1) coefficient of the noise
+    # Shared ("physiological") noise, added to the noise above (the "thermal"
+    # part): one AR(1) series per voxel, the same at every echo up to an echo
+    # profile. ``physio_frac`` is its variance (summed over echoes) relative to
+    # the thermal variance, at a voxel of median amplitude; ``physio_spread`` is
+    # the log SD of that amplitude over voxels (a smooth field).
+    physio_frac: float = 0.0
+    physio_spread: float = 0.0
+    physio_ar: float = 0.0
+    physio_profile: str = "t2s"  # "t2s" (TE exp(-TE / T2*)) or "s0" (exp(-TE / T2*))
+    voxel_sd_spread: float = 0.0  # log SD over voxels of a noise scale (a smooth field)
     tissue: bool = False  # T2* map has tissue classes (e.g., gray matter, white matter, CSF)
     # "independent", "shared_tissue", "local", or "boundary". "boundary" mixes
     # profiles from the local map and from the control map (tissue-aware if
@@ -207,7 +217,8 @@ def simulate(cond, rng):
     )
     mixing = (mixing - mixing.mean(0)) / mixing.std(0)
 
-    noise = make_noise(cond, rng, mask)
+    fields = noise_fields(cond, rng, mask)
+    noise = make_noise(cond, rng, mask, t2s_map, tes, fields=fields)
     scale = np.abs(betas).mean() / cond.snr
     if cond.zero_signal:
         betas[:] = 0.0
@@ -223,11 +234,40 @@ def simulate(cond, rng):
         "tissue_labels": None if labels is None else labels[mask],
         "tes": tes,
         "d_true": d_true,
+        "noise_fields": fields,
     }
 
 
-def make_noise(cond, rng, mask):
-    """Return noise (V, E, T) with spatial, echo, and temporal structure."""
+def noise_fields(cond, rng, mask):
+    """Draw the voxel-dependent parts of the noise model: they belong to a dataset.
+
+    Returns a dict with ``physio_amp`` (V,), the shared noise's amplitude at each
+    voxel (relative to the median voxel), and ``voxel_sd`` (V,), a noise scale;
+    each is None when its setting is off.
+    """
+    fields = {"physio_amp": None, "voxel_sd": None}
+    if cond.physio_frac > 0:
+        field = smooth_field(rng, cond.shape, 2.0)[mask]
+        fields["physio_amp"] = np.exp(cond.physio_spread * field)
+
+    if cond.voxel_sd_spread > 0:
+        field = smooth_field(rng, cond.shape, 2.0)[mask]
+        fields["voxel_sd"] = np.exp(cond.voxel_sd_spread * field)
+
+    return fields
+
+
+def make_noise(cond, rng, mask, t2s_map=None, tes=None, fields=None):
+    """Return noise (V, E, T) with spatial, echo, and temporal structure.
+
+    ``t2s_map`` (V,) and ``tes`` (E,), in seconds, are needed only for the shared
+    noise's echo profile (``cond.physio_frac > 0``). ``fields`` (from
+    ``noise_fields``) fixes the voxel-dependent parts, so that repeated calls are
+    new realizations of one dataset's noise; if None, they are drawn anew.
+    """
+    if fields is None:
+        fields = noise_fields(cond, rng, mask)
+
     n_e, n_t = cond.n_echos, cond.n_vols
     white = rng.standard_normal((*cond.shape, n_e, n_t))
 
@@ -250,7 +290,34 @@ def make_noise(cond, rng, mask):
     np.fill_diagonal(corr, 1.0)
     noise = np.einsum("ef,vft->vet", np.linalg.cholesky(corr), noise)
     sd = 1 + cond.echo_sd_growth * np.linspace(0, 1, n_e)
-    return noise * sd[None, :, None]
+    noise = noise * sd[None, :, None]
+
+    if cond.physio_frac > 0:
+        if t2s_map is None or tes is None:
+            raise ValueError("Shared noise needs t2s_map and tes.")
+
+        n_v = noise.shape[0]
+        shared = rng.standard_normal((n_v, n_t))
+        for t in range(1, n_t):
+            shared[:, t] = (
+                cond.physio_ar * shared[:, t - 1] + np.sqrt(1 - cond.physio_ar**2) * shared[:, t]
+            )
+
+        tes = np.asarray(tes, dtype=float)
+        profile = np.exp(-tes[None, :] / t2s_map[:, None])
+        if cond.physio_profile == "t2s":
+            profile = tes[None, :] * profile
+        elif cond.physio_profile != "s0":
+            raise ValueError(f"Unknown physio_profile {cond.physio_profile!r}.")
+
+        profile /= np.linalg.norm(profile, axis=1, keepdims=True)
+        amp = fields["physio_amp"] * np.sqrt(cond.physio_frac * np.sum(sd**2))
+        noise = noise + amp[:, None, None] * profile[:, :, None] * shared[:, None, :]
+
+    if cond.voxel_sd_spread > 0:
+        noise = noise * fields["voxel_sd"][:, None, None]
+
+    return noise
 
 
 # ---------------------------------------------------------------------------
@@ -759,6 +826,11 @@ def fit_ar_projected(resid, mixing, order, pool=False):
     return phi, gamma0, sigma2
 
 
+def echo_eigenbasis(resid):
+    """Each voxel's echo eigenvectors (columns, by ascending variance) of resid (V, E, T)."""
+    return np.linalg.eigh(np.einsum("vet,vft->vef", resid, resid))[1]
+
+
 def segment_bootstrap(
     data,
     mixing,
@@ -775,6 +847,7 @@ def segment_bootstrap(
     ar_pool=False,
     studentized=False,
     comp_chunk=None,
+    echo_rotate=False,
 ):
     """Residual bootstrap of every estimand for one time segment.
 
@@ -803,16 +876,45 @@ def segment_bootstrap(
     ``sqrt(1 - h_t)`` (HC2) before the innovations are formed. Without it, the
     residuals at high-leverage time points, which also carry the largest design
     weights, are too small, and the SE is too small by roughly C / (2T).
+
+    With ``echo_rotate``, each voxel's residuals are first rotated into an echo
+    eigenbasis: a given (V, E, E) array of orthonormal columns, or, if True, the
+    eigenvectors of the segment's own lag-0 echo covariance (``echo_eigenbasis``).
+    The AR models are fit, and the draws made, for those E channels, and the noise
+    betas are rotated back. A basis from the segment's own residuals overfits:
+    its top channels pick directions where the noise happened to be large, which
+    are also those with chance positive autocorrelation, so their AR is biased up.
+    A basis from independent noise (the other half) does not.
+
+    Why rotate: per-echo AR filters driven by shared innovations imply a lagged
+    covariance between echoes set by the two echoes' filters. That is too
+    small when slow noise shared across echoes sits on fast noise that is not
+    shared. In the eigenbasis, the shared part has a channel, and a filter, of
+    its own.
     """
     n_t, n_c = mixing.shape
     betas, fitted, resid, design = fit_full_model(data, mixing)
 
+    rot = None
+    use_rot = isinstance(echo_rotate, np.ndarray) or bool(echo_rotate)
+    if use_rot and resample != "sieve_pc":
+        raise ValueError('echo_rotate requires resample="sieve_pc"')
+
     if resample == "sieve_pc":
-        phi, gamma0, sigma2 = fit_ar_projected(resid, mixing, ar_order, pool=ar_pool)
-        resid_adj = resid
+        resid_ar = resid
+        if use_rot:
+            # The projection acts on time only, so it commutes with the rotation.
+            if isinstance(echo_rotate, np.ndarray):
+                rot = echo_rotate
+            else:
+                rot = echo_eigenbasis(resid)
+            resid_ar = np.einsum("vek,vet->vkt", rot, resid)
+
+        phi, gamma0, sigma2 = fit_ar_projected(resid_ar, mixing, ar_order, pool=ar_pool)
+        resid_adj = resid_ar
         if leverage_adjust:
             leverage = np.einsum("tc,tc->t", mixing, design)
-            resid_adj = resid / np.sqrt(1 - leverage)[None, None, :]
+            resid_adj = resid_ar / np.sqrt(1 - leverage)[None, None, :]
 
         innov = resid_adj.copy()
         for k in range(1, ar_order + 1):
@@ -868,6 +970,8 @@ def segment_bootstrap(
         b_c, w_c, d_c = betas[..., cs], weights[:, cs], design[:, cs]
         if resample in ("sieve", "sieve_pc"):
             noise_betas = sieve_noise_betas(innov, phi, start, d_c, signs)
+            if rot is not None:
+                noise_betas = np.einsum("vek,bvkc->bvec", rot, noise_betas, optimize=True)
         else:
             noise_betas = np.empty((n_boot,) + b_c.shape)
             for b, plan in enumerate(plans):
@@ -970,6 +1074,7 @@ def bootstrap_tests(
     weight_fn=None,
     gap=0,
     gate_z=3.0,
+    echo_rotate=False,
 ):
     """Conditional residual bootstrap for the Q1 and Q2 estimands.
 
@@ -1012,6 +1117,12 @@ def bootstrap_tests(
         ``resample="sieve_pc"`` (see ``fit_ar_projected``). ``"hybrid"`` runs the
         bootstrap twice, and takes the bias correction from per-voxel AR fits and
         the SEs, covariances and intervals from pooled ones.
+    echo_rotate : False, "same" or "other"
+        For ``resample="sieve_pc"``, fit and draw the AR noise in each voxel's
+        echo eigenbasis (see ``segment_bootstrap``): ``"same"`` takes it from the
+        segment's own residuals; ``"other"`` (``"crossfit"`` or ``"split"`` only)
+        from the other half's. With pooling, the AR coefficients are pooled within
+        each eigen-channel (ordered by variance).
     studentized : bool
         Also return studentized (bootstrap-t) SEs and pivot quantiles,
         ``<estimand>_se_t`` and ``<estimand>_t_q`` (see ``studentize``).
@@ -1097,10 +1208,26 @@ def bootstrap_tests(
                     pool,
                     studentized,
                     comp_chunk,
+                    echo_rotate=rotations.get(seg.start, False),
                 )
             )
 
         return results
+
+    if echo_rotate not in (False, "same", "other"):
+        raise ValueError(f"Unknown echo_rotate: {echo_rotate!r}")
+
+    rotations = {}
+    if echo_rotate == "same":
+        rotations = {seg.start: True for seg, _ in segments}
+    elif echo_rotate == "other":
+        if weight_mode not in ("crossfit", "split"):
+            raise ValueError('echo_rotate="other" requires weight_mode "crossfit" or "split"')
+
+        def basis(seg):
+            return echo_eigenbasis(fit_full_model(data[:, :, seg], mixing[seg])[2])
+
+        rotations = {second.start: basis(first), first.start: basis(second)}
 
     if ar_pool == "hybrid" and resample != "sieve_pc":
         raise ValueError('ar_pool="hybrid" requires resample="sieve_pc"')

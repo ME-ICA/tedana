@@ -2137,3 +2137,332 @@ in simulated data with known AR noise, compare the bootstrap's bias on fresh
 noise with its bias on the rolled full-model residuals of the same data. If
 the rolled residuals reproduce a gap of about −0.3 SE that fresh noise does
 not, the gap is the null's.
+
+### Simulator test of the null construction (2026-11-28): the rolled null is not the cause
+
+`null_construction.py`: 10 simulated datasets with the dimensions of Bubbles
+ses-03 (4 DIVA echoes, 300 volumes, 48 components, 99 dof per half; V1's base
+noise: AR(1) 0.4, spatial smoothing 1.5, echo SD growth 1.5, echo correlation
+0.3), cross-fitted ω weights, hybrid bootstrap. Each dataset is tested on two
+nulls, both with every true beta zero:
+
+- **rolled**: its full-model residuals, circularly shifted, as in V2. Exact
+  bias from all 299 nonzero shifts; bootstrap at 5 shifts.
+- **fresh**: new noise from the same noise model and scale. Exact bias from
+  299 independent realizations; bootstrap on 5 more.
+
+Means over datasets, in SE units (SE of the mean over datasets in
+parentheses):
+
+| Null | Exact bias | Bootstrap bias | Exact − bootstrap | Exact SD / SE |
+|---|---|---|---|---|
+| rolled | −2.06 | −2.04 | **−0.02** (0.02) | 1.13 |
+| fresh | −2.15 | −2.03 | **−0.12** (0.02) | 1.18 |
+
+The rolled gap is within ±0.03 on 9 of 10 datasets; the fresh gap is
+negative on 9 of 10.
+
+**Reading.**
+
+- **The null construction does not create the gap.** With a known noise
+  model, rolled residuals reproduce the exact bias to within 0.02 SE. If
+  anything, the rolled null is about 0.1 SE more lenient than fresh noise,
+  because the exact bias on fresh noise is larger (−2.15 against −2.06), while
+  the bootstrap's estimate is the same. So the −0.25 mean z in hybrid V2 is
+  probably a real property of the test on real noise, not an artifact of the
+  test bed, and the bias on genuinely new noise could be slightly larger.
+- **The remaining real-data gap therefore comes from features of real noise
+  that this simulator lacks.** The simulator's noise is Gaussian, stationary,
+  and homogeneous AR(1) within echo. Candidates: tissue-dependent AR (partly
+  handled by the hybrid's per-voxel bias), time-varying variance (motion
+  spikes, drift), non-Gaussian innovations, and spatially varying echo
+  covariance. The sieve keeps each innovation at its own time point, so it
+  should keep time-varying variance, but its AR fit assumes stationarity.
+- **The simulator shows two smaller problems of its own:** a −0.12 SE bias
+  gap on fresh noise, and an SE that is 13–18% too small (exact SD / SE
+  1.13–1.18). This is the remaining SE shortfall V1 already recorded
+  (7–9% at 60–100 dof with 10 components), here larger at 48 components. On
+  real data, exact SD / SE was 0.95–1.04 instead, which this simulator does
+  not explain.
+
+**Next.** Measure the candidate features in the real residuals of the V2 runs
+(per-voxel AR spread by tissue, time-varying variance, kurtosis), add the ones
+that are large to the simulator, and see which reproduces a gap of about −0.3
+SE on rolled residuals. That tells which part of the bootstrap to change.
+
+### Real-noise features (2026-11-29): the simulator's noise is unlike real residuals, but matching it does not reproduce the gap
+
+**What was measured.** Each of the 15 V2 runs (stride 2) has full-model
+residuals. Each run also gets one simulated dataset with the same echoes, TEs,
+volumes and components (BASE noise). The same features are computed on both,
+so the simulated value includes the projection's own effect. Medians over
+runs:
+
+| Feature | Real | Simulated (BASE) |
+|---|---|---|
+| Residual lag-1 autocorrelation | −0.09 | +0.13 |
+| Residual ACF, sum of lags 3–10 | −0.12 | −0.03 |
+| Echo correlation (median over voxels) | 0.06 (DIVA 0.22–0.30, motor 0.03–0.06) | 0.30 |
+| Echo correlation, SD over voxels | 0.15 (DIVA 0.24) | 0.08 |
+| Noise SD, last echo / first echo | 0.82 | 2.49 |
+| Excess kurtosis of AR(2) innovations, median / 95th percentile | −0.03 / 0.66 | −0.07 / 0.53 |
+| Squared-innovation ACF, lag 1 (volatility clustering) | −0.004 | −0.013 |
+| SD of log variance in 25-volume windows | 0.27 | 0.25 |
+| Variance share of the top 5 temporal PCs | 0.05 | 0.20 |
+
+PAFIN sub-20463 is the exception: positive AR, innovation kurtosis 0.39
+(95th percentile 1.8), and a global variance peak of 2.2 × the median. The
+motor runs are the most negatively autocorrelated.
+
+**Non-Gaussianity and changing variance are not the candidates.** Innovation
+kurtosis, volatility clustering and windowed-variance spread are about the
+same in real and simulated residuals. Real residuals are also less low-rank
+than the simulator's.
+
+**AR mis-specification is small.** The check allows for the projection:
+- Fit AR(2), or AR(4), with `fit_ar_projected` (pooled and per voxel).
+- Pass the fit through `residual_lag_operator` for lags up to 15.
+- Compare the predicted residual ACF with the observed one.
+
+| Lags 3–15, observed − predicted ACF (AR(2), per voxel) | Real | Simulated (BASE) |
+|---|---|---|
+| Summed over the 13 lags, median over runs | −0.09 | −0.04 |
+| Bubbles ses-03 | −0.05 | 0.00 |
+
+AR(4) does not reduce the misfit beyond lag 4. The misfit does not follow the
+gap: Bubbles ses-03 has the largest gap (V2 mean z −0.60) and one of the
+smallest misfits. Over the 7 runs with at least 20 estimable component-shifts,
+no feature's real − simulated difference correlates clearly with the run's V2
+mean z. The strongest correlation is lag-1 autocorrelation: Spearman 0.71,
+P = 0.07, with 23 features tested.
+
+**Matched simulator.** A sweep on Bubbles ses-03's dimensions found the
+settings that reproduce its features: temporal AR 0.12, echo correlation 0.2,
+echo SD growth −0.2. These give residual lag-1 autocorrelation −0.04 (real
+−0.045), echo correlation 0.20 (real 0.22) and SD ratio 0.80 (real 0.82).
+They do not reproduce how much echo correlation varies over voxels: 0.06,
+against 0.24 in the real run. The simulator has no setting for that.
+`null_construction.py` now takes `--temporal-ar`, `--echo-corr` and
+`--echo-sd-growth`. Results on 10 datasets, in SE units:
+
+| Null | Exact bias | Bootstrap estimate | Exact − bootstrap | Exact SD / SE |
+|---|---|---|---|---|
+| rolled | +0.33 | +0.36 | **−0.04** (0.015) | 0.91 |
+| fresh | +0.36 | +0.38 | **−0.02** (0.017) | 0.95 |
+
+**Reading.**
+
+- **Matching the measured features does not reproduce the real gap.** It is
+  about −0.04 SE in the matched simulator. On real data it is −0.14 to −0.37,
+  with the hybrid AR(2) bootstrap.
+- **The matched simulator removes the problems BASE showed.** BASE's −0.12
+  SE fresh-noise gap and its 13–18% SE shortfall both go. Exact SD / SE is
+  now 0.91–0.95, close to the real 0.95–1.04. Both problems came from strong
+  AR (0.4) together with rising echo noise, which real residuals do not have.
+- **The sign of the exact bias depends on the echo noise profile.** It is
+  −2.1 SE under BASE (noise growing 2.5× over echoes) and +0.35 SE in the
+  matched simulator. On real Bubbles ses-03 the cross-fitted exact bias is
+  −0.5 to −0.65 SE (the scale differs a little with the bootstrap's SE).
+  The hybrid AR(2) bootstrap captures only part of it. So the real noise
+  has something that pushes the exact bias negative, which the matched
+  simulator lacks and the bootstrap does not see.
+- **Remaining candidates are spatial:**
+  - noise variance and echo covariance that differ between voxels (vessels,
+    CSF, edges), including echo correlation varying over voxels (SD 0.24
+    against 0.06);
+  - any link between those noise properties and the T2* map or the ω weights.
+
+  The simulator's noise is homogeneous across voxels in variance, and
+  homogeneous in echo structure up to sampling error.
+
+**Next.** Add voxel-dependent noise to the simulator: variance and echo
+correlation drawn per voxel, optionally tied to the T2* map's tissue classes.
+Then rerun `null_construction.py`.
+
+### Shared echo noise (2026-11-29): reproduces the real gap, and its echo profile sets the sign
+
+**Per-voxel structure of real residuals.** Five runs were examined: Bubbles
+ses-03, Bubbles arithmetic, Buttercup ses-04, motor sub-01 and PAFIN.
+- Noise SD varies widely between voxels: log SD about 0.45 per echo.
+- In the DIVA runs, voxels with high echo correlation carry a shared,
+  autocorrelated noise component. The top quintile is compared with the bottom
+  quintile in this Bubbles ses-03 table:
+
+| Bubbles ses-03 | Lowest echo-correlation quintile (median 0.03) | Highest quintile (median 0.51) |
+|---|---|---|
+| Lag-1 autocorrelation, first / last echo | −0.08 / −0.08 | −0.01 / +0.09 |
+| Lag-1 cross-correlation, echo 1 with last echo (÷ lag 0) | −0.10 | +0.18 |
+| Noise SD, last / first echo | 0.77 | 0.94 |
+| Leading echo eigenvector, cosine with TE·exp(−TE/T2*) / with exp(−TE/T2*) | 0.87 / 0.88 (all voxels) | 0.98 / 0.90 |
+
+In the top quintile, the lag-1 cross-echo ratio (+0.18) is well above the mean
+of the two echoes' lag-1 autocorrelations (+0.04). Per-echo AR filters driven
+by shared innovations, as the sieve uses, imply about that mean. So the shared
+part has its own, slower dynamics, on top of near-white noise that is
+independent across echoes. The other DIVA runs look the same. Motor sub-01 has
+little shared noise: median echo correlation 0.02. PAFIN has positive AR in
+every quintile.
+
+**Simulator change.** `sim.Condition` has new settings: `physio_frac`,
+`physio_spread`, `physio_ar`, `physio_profile` and `voxel_sd_spread`. They
+add to the existing (thermal) noise:
+- one AR(1) series per voxel, shared across echoes with an echo profile:
+  TE·exp(−TE/T2*), or exp(−TE/T2*) for `"s0"`;
+- an amplitude that varies over voxels as a smooth log-normal field;
+- an overall voxel noise scale.
+
+The voxel fields belong to the dataset: `sim.noise_fields` draws them,
+`simulate` returns them, and `make_noise(..., fields=)` reuses them for new
+realizations. The first run of this test drew them anew for every fresh
+realization. That inflated the fresh arm's spread (exact SD / SE 1.5), so its
+result is discarded. The defaults leave the earlier settings unchanged.
+`null_construction.py` takes the new settings as flags.
+
+**Matched settings.** A sweep against Bubbles ses-03 chose these settings:
+- thermal: AR 0.05, echo correlation 0, SD growth −0.25;
+- voxel SD spread 0.55;
+- shared noise: fraction 0.3, spread 1.0, AR 0.3.
+
+They reproduce:
+- echo-correlation percentiles of 0.03 / 0.10 / 0.20 / 0.41 / 0.72 (real
+  0 / 0.10 / 0.21 / 0.35 / 0.60);
+- lag-1 autocorrelation −0.04 (real −0.045);
+- the bottom quintile;
+- a top-quintile lag-1 cross-echo ratio of +0.14 (real +0.18).
+
+They overshoot the top quintile's SD ratio: 1.18 against 0.94.
+
+**Null-construction test.** 10 datasets, hybrid cross-fitted ω, in SE units
+(SE over datasets in parentheses):
+
+| Shared-noise profile | Null | Exact bias | Bootstrap estimate | Exact − bootstrap | Exact SD / SE |
+|---|---|---|---|---|---|
+| T2* (TE·exp(−TE/T2*)) | rolled | −1.90 | −1.76 | **−0.14** (0.02) | 1.02 |
+| T2* | fresh | −2.06 | −1.80 | **−0.26** (0.01) | 1.04 |
+| S0 (exp(−TE/T2*)) | rolled | +3.09 | +3.12 | **−0.03** (0.03) | 1.05 |
+| S0 | fresh | +3.23 | +3.13 | **+0.10** (0.02) | 1.05 |
+
+With the T2* profile the gap is negative on all 10 datasets in both arms.
+
+**Reading.**
+
+- **This reproduces the real-data result.** Shared, autocorrelated noise with
+  a T2*-like echo profile gives the same picture as the real runs:
+  - a rolled-null gap of −0.14 SE (real: −0.14 to −0.37 with the hybrid
+    bootstrap);
+  - an SE that is right (exact SD / SE 1.02; real 0.95–1.04).
+
+  Hybrid V2's mean z was −0.25. No earlier simulator setting gave a gap
+  beyond −0.04.
+- **The mechanism is that the bootstrap shrinks a profile-driven bias toward
+  zero.** Shared noise with an echo profile puts a large bias into D: −2 SE
+  for a T2* profile, +3 SE for an S0 profile. The bootstrap recovers 87–97%
+  of it, so the gap takes the sign of the bias. That is why the S0 control
+  flips the sign of the fresh gap.
+  - The likely reason is the per-echo AR model. The sieve gives each echo its
+    own AR filter and shares only the innovations' signs and sizes. So the
+    lagged covariance between echoes is implied by the two echoes' filters.
+    That is too small when a slow shared component sits on top of fast
+    independent noise, which is the +0.18 against +0.04 seen above.
+  - D's bias depends on each voxel's full echo-by-time covariance, so the
+    missing lagged cross-echo covariance biases it.
+- **The rolled null is lenient here.** On fresh noise with the same model,
+  the gap is about 0.12 SE larger (−0.26 against −0.14). The earlier
+  simulators showed the same, by about 0.1 SE. On genuinely new noise,
+  real-data bias is probably larger than V2 shows, perhaps about −0.3 to −0.5
+  SE. A test that passes V2 by a small margin would not be calibrated.
+- **On real data, the bias pushes noise-only components toward D < 0.** That
+  is the direction of a T2*-like profile, because real shared noise is
+  T2*-like. The size is a fraction of an SE, but it is systematic.
+
+**Options to fix the bias.**
+1. **A bootstrap that models the echo covariance over time per voxel.** For
+   example, a vector AR across echoes, or a shared factor plus independent
+   per-echo parts, each with its own AR and projection-corrected. This
+   targets the mechanism directly. It is the larger change, and a vector AR
+   has E² coefficients per lag to estimate from about 100 volumes.
+2. **Estimate the bias without a parametric model:** the mean D over circular
+   shifts of the segment's own residuals. This keeps every lagged cross-echo
+   covariance. But it inherits the rolled null's leniency (about 0.12 SE
+   here), because the residuals have already lost C dimensions. That would
+   need a correction, perhaps a dof rescaling, checked in this simulator.
+3. **Bound it instead:** report D with an extra uncertainty for bias, sized
+   from the simulator. This is the least principled option.
+
+Whichever is chosen, the matched simulator (`null_construction.py` with the
+settings above, both profiles) is now the test bed. The fix has to bring the
+fresh gap to about 0 for both the T2* and S0 profiles.
+
+### Echo-rotated sieve (2026-11-29): fixes the rolled gap, not the fresh one
+
+**What changed.** `segment_bootstrap` and `bootstrap_tests` take an
+`echo_rotate` option:
+- Each voxel's residuals are rotated into an echo eigenbasis.
+- The projection-corrected AR models are fit, and the draws made, per
+  eigen-channel.
+- The noise betas are rotated back.
+- With pooling, AR is pooled within each eigen-channel.
+
+There are two choices of basis:
+- `"same"`: from the segment's own residuals.
+- `"other"`: from the other half's residuals (cross-fitting and split only).
+
+The basis from the segment's own residuals can overfit, because its top
+channels favor directions with chance positive autocorrelation. The other-half
+basis avoids that. `null_construction.py` takes
+`--echo-rotate {same,other}`.
+
+**Smoke test.** 2 datasets each, 100 fresh realizations, 3 bootstrap
+replicates, 99 draws; matched shared-noise settings with the T2* profile, and
+BASE. The per-echo rows with 10 datasets are from the sections above. Gaps
+are exact − bootstrap, in SE units:
+
+| Noise | Bootstrap | Rolled gap | Fresh gap |
+|---|---|---|---|
+| Shared noise, T2* profile | per-echo, 10 datasets | −0.14 | −0.26 |
+| Shared noise, T2* profile | per-echo, smoke | −0.12 | −0.35 |
+| Shared noise, T2* profile | rotated, `"same"` | −0.04 | −0.26 |
+| Shared noise, T2* profile | rotated, `"other"` | −0.05 | −0.27 |
+| BASE | per-echo, 10 datasets | −0.02 | −0.12 |
+| BASE | rotated, `"same"` | +0.19 | +0.06 |
+| BASE | rotated, `"other"` | +0.13 | −0.02 |
+
+Over the 2 datasets, the SE of the gap mean is about 0.07 for shared noise and
+0.01–0.03 for BASE.
+
+**Reading.**
+
+- **Rotation raises the bootstrap's bias estimate by about 0.1 SE in every
+  setting.** This moves the shared-noise rolled gap to about 0. It also moves
+  BASE's rolled gap to about +0.13, and BASE has no shared component to fix.
+- **The fresh-noise gap is the one that matters, and rotation does not fix
+  it.** With shared noise it stays at about −0.27. So the per-echo AR model's
+  missing lagged cross-echo covariance is at most a small part of the bias the
+  bootstrap misses.
+- **The rolled null's leniency grows with shared noise.** On shared noise, the
+  rolled exact bias is −2.09 and the fresh one −2.34, a 0.25 SE difference.
+  On BASE the difference is 0.09. A bias fix that is checked only on rolled
+  residuals (V2) can look right and still be wrong on new data, as the
+  rotation does here.
+- **What remains:** the bootstrap's per-voxel estimate of E[q_v], the
+  noise-only quadratic form at each voxel, is biased under this noise model.
+  The test above cannot tell whether the cause is the AR model's shape (an
+  AR(2) fit to AR(1) plus white noise in each channel) or estimation noise in
+  per-voxel fits from about 100 volumes, which the hybrid's mean shift then
+  carries through a non-linear map.
+
+**Next (oracle check).** In the simulator, compute each voxel's true E[q_v]
+from the known noise covariance:
+- thermal AR(1) per echo, with its echo SD;
+- plus shared AR(1) with that voxel's amplitude and profile;
+- through the segment's design and the projection.
+
+Then compare Σ w E[q_v] with three things:
+1. the exact fresh-noise bias (they should agree);
+2. the per-voxel sieve estimate (the hybrid's bias side);
+3. the pooled one.
+
+That says whether the bias comes from the noise model's form or from
+estimating it per voxel. It decides whether the fix is a better per-voxel
+model, shrinking per-voxel fits toward the pooled ones, or a bias estimate
+that does not go through a fitted model.
