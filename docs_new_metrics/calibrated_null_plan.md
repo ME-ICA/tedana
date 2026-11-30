@@ -2393,7 +2393,7 @@ Whichever is chosen, the matched simulator (`null_construction.py` with the
 settings above, both profiles) is now the test bed. The fix has to bring the
 fresh gap to about 0 for both the T2* and S0 profiles.
 
-### Echo-rotated sieve (2026-11-29): fixes the rolled gap, not the fresh one
+### Echo-rotated sieve (2026-11-29): a smoke test; small effect
 
 **What changed.** `segment_bootstrap` and `bootstrap_tests` take an
 `echo_rotate` option:
@@ -2430,15 +2430,18 @@ are exact − bootstrap, in SE units:
 Over the 2 datasets, the SE of the gap mean is about 0.07 for shared noise and
 0.01–0.03 for BASE.
 
-**Reading.**
+**Reading.** With 2 datasets per row, these are smoke-test observations, not
+estimates. The shared-noise changes (for example, −0.12 to −0.05 rolled) are
+about one SE of the gap mean. The oracle check below gives a better, paired
+estimate of rotation's effect.
 
-- **Rotation raises the bootstrap's bias estimate by about 0.1 SE in every
-  setting.** This moves the shared-noise rolled gap to about 0. It also moves
-  BASE's rolled gap to about +0.13, and BASE has no shared component to fix.
-- **The fresh-noise gap is the one that matters, and rotation does not fix
-  it.** With shared noise it stays at about −0.27. So the per-echo AR model's
-  missing lagged cross-echo covariance is at most a small part of the bias the
-  bootstrap misses.
+- **Rotation appears to raise the bootstrap's bias estimate by about 0.1 SE.**
+  The shift is clearest on BASE, where the SE is small: its rolled gap moves
+  from −0.02 to +0.13, and BASE has no shared component to fix. On shared
+  noise the rolled gap moves toward 0, but within about one SE.
+- **The fresh-noise gap is the one that matters, and rotation does not visibly
+  close it.** With shared noise it stays near −0.27. Rotation is therefore not
+  a fix on its own.
 - **The rolled null's leniency grows with shared noise.** On shared noise, the
   rolled exact bias is −2.09 and the fresh one −2.34, a 0.25 SE difference.
   On BASE the difference is 0.09. A bias fix that is checked only on rolled
@@ -2475,59 +2478,95 @@ E[D_half] = Σ_v w_v tr(A_v Cov(b_v)), where A_v = P_S0 − P_T2 and Cov(b_v)
 follows from the noise model and the half's design. The script is a scratchpad
 script, `oracle_check.py`. Settings: 8 datasets per noise setting, with the V2
 dimensions (4 DIVA echoes, 300 volumes, 48 components). Each dataset had 150
-fresh realizations, and the sieve was run on 10 of them. The sieve's bias is
-computed exactly over the signs (one draw per time point, each with a single
-+1 sign), so it has no Monte Carlo error.
+fresh realizations, and the sieve was run on 10 of them. The sieve's expected
+bias over its random signs is computed exactly (one draw per time point, each
+with a single +1 sign, which sums to the expectation over Rademacher signs).
+That removes only the sign-draw Monte Carlo error. The sieve values still carry
+sampling error from the 10 realizations they were fit on, and all values carry
+the spread over the 8 datasets.
 
 The quantities compared:
 
 - **exact:** the mean observed D over realizations.
 - **oracle:** the true E[D], with each realization's own cross-fitted weights.
-- **population sieve:** what the per-echo AR(2) sieve would give with infinite
-  data. Each echo's AR(2) is the Yule-Walker fit to that echo's true
-  autocorrelation. Innovations are shared across echoes at the same time point,
-  as in the bootstrap.
+- **population sieve:** what the implemented sieve converges to with infinite
+  data. It repeats each step of the real procedure with every sample moment
+  replaced by its expectation: the projection-corrected AR(2) fit to the
+  expected projected residual autocorrelations (the same grid), the
+  HC2-adjusted, residual-derived innovation products with their rescaling to
+  the fitted innovation variance, and the rescaled start values. Innovations
+  are shared across echoes at the same time point, as in the bootstrap.
 - **per-voxel, pooled and rotated sieve:** the sieve's expected bias from
   per-voxel, pooled, and echo-rotated (other-half basis) AR fits.
 
-All values are in units of the SD of D over realizations (about the bootstrap
-SE). Means are over datasets, with the SE over datasets in parentheses.
+Values are in units of the bootstrap SE (`d_se` from the pooled-AR bootstrap,
+199 draws, on the same realizations), the units of the earlier calibration
+tables. The SD of D over realizations is 1.08 (shared) and 1.13 (V1) times the
+bootstrap SE; in those units every difference below is within 0.04 of the one
+shown. Means are over datasets, with the SE over datasets in parentheses.
 
 | Difference | V1 settings | Shared T2* noise |
 |---|---|---|
-| exact − oracle | +0.008 (0.004) | +0.003 (0.006) |
-| oracle − population sieve (model shape) | −0.001 (0.001) | −0.13 (0.01) |
-| population sieve − per-voxel sieve (estimation) | −0.07 (0.01) | −0.16 (0.01) |
-| oracle − per-voxel sieve (total, the hybrid's bias) | −0.07 (0.01) | −0.29 (0.02) |
-| oracle − pooled sieve | −0.04 (0.01) | −0.51 (0.03) |
-| oracle − rotated sieve | −0.03 (0.01) | −0.21 (0.01) |
+| exact − oracle | −0.005 (0.004) | +0.002 (0.004) |
+| oracle − population sieve (model shape) | −0.03 (0.001) | −0.20 (0.01) |
+| population sieve − per-voxel sieve (estimation) | −0.03 (0.005) | −0.06 (0.02) |
+| oracle − per-voxel sieve (total, the hybrid's bias) | −0.06 (0.01) | −0.26 (0.01) |
+| oracle − pooled sieve | −0.02 (0.01) | −0.53 (0.05) |
+| oracle − rotated sieve | −0.01 (0.01) | −0.19 (0.01) |
+
+**A correction.** An earlier version of this section used a "population sieve"
+that was a Yule-Walker AR(2) fit to each echo's raw autocorrelation. That is not
+what the implemented sieve converges to: the real fit matches the
+autocorrelations of projected residuals, and the innovations come from those
+residuals. The Yule-Walker version sits 0.07 SE (shared) and 0.03 SE (V1) above
+the correct one, so it moved that much of the model-shape error into the
+"estimation" row. The old split (shape −0.13, estimation −0.16) was wrong; the
+totals did not change.
 
 **Reading.**
 
-- **The oracle is right.** It matches the exact bias to within 0.01 in both
-  settings. The total per-voxel sieve gap with shared noise (−0.29)
-  reproduces the null-construction fresh gap (−0.26).
-- **About half of the gap is the model's shape.** A per-echo AR(2) with shared
+- **The oracle matches the exact bias** to within 0.005 SE in both settings.
+  It treats the opposite-half weights as fixed and ignores the run-wide
+  normalization of the simulated noise; the agreement shows that both effects
+  are negligible here (the cross-gap correlation of the shared AR(0.3) noise is
+  0.3⁵ ≈ 0.002). The total per-voxel sieve gap with shared noise (−0.26 SE)
+  matches the null-construction fresh gap (−0.26 SE), now in the same units.
+- **Most of the gap is the model's shape.** A per-echo AR(2) with shared
   innovations cannot represent slow noise shared across echoes on top of fast
-  noise that is not shared (−0.13). Under the V1 settings every echo has the
-  same AR(1), so the model is exact there (−0.001).
-- **The other half is estimation, and it is a bias, not noise.** Per-voxel AR
-  fits from about 100 volumes underestimate the bias by 0.07 (V1) to 0.16
-  (shared) SE. Estimation noise in the fits does not average out over voxels,
-  because the bias is a non-linear function of the AR coefficients.
-- **Pooling trades one error for another.** It removes most of the estimation
-  bias when voxels are alike (V1: −0.04). It is much worse when the shared
-  noise's amplitude varies over voxels (−0.51).
-- **Rotation helps a little** (−0.29 to −0.21), mostly with the model shape.
+  noise that is not shared (−0.20 of −0.26). Even under the V1 settings, where
+  every echo has the same AR(1), the population sieve is 0.03 SE low; that
+  comes from the sieve's own steps (the AR grid, the leverage adjustment, and
+  the start values), not from the noise model.
+- **Estimation is a smaller, real bias.** Per-voxel AR fits from about 100
+  volumes underestimate the bias by a further 0.03 (V1) to 0.06 (shared) SE.
+  This does not average out over voxels, because the bias is a non-linear
+  function of the AR coefficients.
+- **Pooling trades one error for another.** It removes the estimation bias when
+  voxels are alike (V1: −0.02). It is much worse when the shared noise's
+  amplitude varies over voxels (−0.53).
+- **Rotation helps a little** (−0.26 to −0.19 with shared noise), consistent
+  with the model-shape term being the main problem.
 
-**What this points to.** E[D] is linear in the noise autocovariances: with
-Γ_v(k) the echo cross-covariance at lag k,
-Cov(b_vc) = Σ_k Γ_v(k) Σ_t d_tc d_(t+k)c. So a bias estimate that is linear
-in the residuals' sample cross-covariances needs no fitted model. Each Γ_v(k)
-would be projection-corrected, which is the same operator as
-`residual_lag_operator`, applied to every echo pair. Such an estimate has no
-model-shape error. Its per-voxel noise is unbiased, so it averages out in the
-weighted sum over voxels. The costs are a truncation lag (with a taper), and an
-inversion of the projection operator over that many lags, which may be poorly
-conditioned. Next: build that estimator and run the same oracle comparison,
-with the truncation lag as the parameter to choose.
+**What this points to.** The model shape, not per-voxel estimation, is the main
+error, so the next estimator should represent echo-shared, slow noise directly.
+Two candidates, both to be judged by the same oracle comparison and then on the
+real-data shift checks:
+
+1. **A linear (moment) estimator.** E[D] is linear in the noise
+   autocovariances: with Γ_v(k) the echo cross-covariance at lag k,
+   Cov(b_vc) = Σ_k Γ_v(k) Σ_t d_tc d_(t+k)c. So a bias estimate could be built
+   from the residuals' projection-corrected sample cross-covariances, with no AR
+   model. This is a candidate that needs calibration, not an unbiased estimator
+   by construction. Truncating the lags (and tapering, or regularizing the
+   inversion of the projection operator) adds bias, which is largest for slow
+   shared noise. The recovered covariance sequence need not be positive
+   semidefinite. An ill-conditioned inversion amplifies per-voxel noise, and
+   errors that are spatially correlated need not cancel in the weighted sum. It
+   also does nothing for the SE side, which would still come from a sieve.
+2. **A low-rank-plus-diagonal model.** Fit, per voxel or per region, a
+   covariance model of a few slow echo-shared factors (each with its own echo
+   profile and AR dynamics) plus independent per-echo noise, against the
+   projected residual covariances, and evaluate E[D] with the trace formula.
+   It is positive semidefinite by construction, its regularization is explicit,
+   and the same model can drive the bootstrap draws, so the bias and the SE
+   come from one noise model.
