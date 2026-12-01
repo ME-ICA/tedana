@@ -2654,3 +2654,55 @@ section above (10 realizations each).
 **Next.** Port the pooled rank-1 variant into the calibration code as an
 alternative to the sieve's bias term, and run the real-data shift checks with
 it. If it holds there, build the bootstrap draws from the same fitted model.
+
+### Factor model on the real-data shift null (2026-12-01): worse than the hybrid
+
+`shift_exact.py --factor --skip-exact` on the three DIVA runs of the hybrid
+check (stride 2), 20 shifts each, rank 1 with per-voxel (fd1) or pooled
+(fd1_pool) AR coefficients. Exact means and SEs come from the hybrid run
+(`--skip-exact`); a 2-shift smoke run on Buttercup recomputed the exact means
+and matched them to 4e-15. Mean exact − estimate over components, in units of
+the hybrid's bootstrap SE (in parentheses, the fraction of components with a
+negative difference):
+
+| Run (dof per half) | Weights | Hybrid | fd1 | fd1, pooled |
+|---|---|---|---|---|
+| Bubbles ses-03 EIRT (99) | cross-fitted | −0.30 (0.81) | −0.53 (0.98) | −1.04 (1.00) |
+| | fixed | −0.37 (0.94) | −0.71 (1.00) | −1.04 (1.00) |
+| Bubbles ses-01 arithmetic (99) | cross-fitted | −0.25 (0.85) | −0.35 (0.98) | −0.51 (1.00) |
+| | fixed | −0.29 (0.98) | −0.52 (1.00) | −0.48 (1.00) |
+| Buttercup ses-04 SORPF (60) | cross-fitted | −0.20 (0.95) | −0.29 (1.00) | −0.12 (0.89) |
+| | fixed | −0.14 (0.92) | −0.36 (1.00) | −0.15 (1.00) |
+
+The SD of the pooled estimate across shifts is 0.11–0.34 SE, so the Monte
+Carlo error of each 20-shift mean is under 0.08 SE; the differences between
+columns are larger than that.
+
+**Reading.**
+
+- **The factor model overstates the bias more than the hybrid does**, on every
+  run but Buttercup, and on almost every component. Per-voxel fits are 0.1–0.35
+  SE worse than the hybrid; pooled fits up to 0.7 SE worse.
+- **Pooling fails on real data as the pooled sieve did.** In the simulator the
+  pooled variant was best, because every voxel had the same dynamics. Real
+  voxels do not, and one AR pair for all of them misfits most.
+- **The simulator result does not transfer.** There, the model removed the
+  shape error because the simulated noise was in its class. Real residuals are
+  not, or the null construction itself biases the comparison; this check cannot
+  tell which. Two candidates, both shared with the sieve but possibly larger
+  here:
+  1. *Null construction.* The null is shifted full-run residuals, refit on each
+     half, not stationary noise projected once. The fit inverts the half's
+     projection as if the variance along the mixing matrix were still there,
+     which for this null it is not. The earlier simulator test found this was
+     not the sieve's problem, but it has not been run for the factor model.
+  2. *Long memory.* AR(1) parts fit to lags 0–5 extrapolate the slow part of
+     real noise; if its autocorrelation decays more slowly or more quickly than
+     AR(1), q_c is off, most for slow shared noise.
+
+**Next.** Before any further estimator work, separate the two: run the
+factor model in the simulator on the rolled null (as in the null-construction
+test), and measure its misfit on real residuals at lags beyond the fitted ones.
+If the rolled null explains the gap, the comparison is at fault, not the
+model. If the misfit does, the model needs longer-memory dynamics. Until then
+the hybrid stays the bias correction.
