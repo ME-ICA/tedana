@@ -4,7 +4,7 @@ Usage::
 
     python shift_exact.py SPECS_JSON OUT_TSV --runs NAME ... [--boot-shifts K]
         [--stride S] [--n-boot B] [--seed N] [--ar-order P]
-        [--no-ar-pool | --hybrid]
+        [--no-ar-pool | --hybrid] [--factor] [--fd-lag L]
 
 On the circular-shift null of ``run_v2.py`` every true beta is zero, so the true
 D is zero and the bias of the uncorrected (observed) D is its mean over the null.
@@ -28,6 +28,13 @@ If only the cross-fitted weights disagree with the bootstrap, dependence between
 the halves is the cause. If the fixed ones do too, it is not; the bootstrap's
 noise model and the null construction remain, and this check cannot separate
 them.
+
+``--factor`` replaces the bootstrap with the low-rank-plus-diagonal noise model
+(``factor_noise``): rank 1, with per-voxel (``fd1``) and pooled (``fd1_pool``) AR
+coefficients, fit to each half's residual echo cross-covariances at lags
+0..``--fd-lag``. Its bias needs no draws, so ``--boot-shifts`` can be larger.
+No SE is computed (``se`` is NaN); take it from a bootstrap run with the same
+runs and stride.
 """
 
 import argparse
@@ -35,12 +42,14 @@ import json
 import logging
 import time
 
+import factor_noise
 import numpy as np
 import pandas as pd
 import real_null
 import sim
 
 GAP = 5
+FD_VARIANTS = {"fd1": False, "fd1_pool": True}
 
 
 def halves(n_t):
@@ -64,6 +73,39 @@ def observed_d(null, mixing, t2s, tes, ops, w_fixed=None):
     d_second = sim.all_estimands(b_second, w_first, ops, {})["d"]
     d_first = sim.all_estimands(b_first, w_second, ops, {})["d"]
     return (d_first + d_second) / 2
+
+
+def factor_bias(null, mixing, t2s, tes, aop, tables, max_lag, w_fixed=None):
+    """Bias of the cross-fitted D from the factor model, for each variant."""
+    first, second = halves(null.shape[2])
+    cov, wts = {}, {}
+    for seg in (first, second):
+        resid = sim.fit_full_model(null[:, :, seg], mixing[seg])[2]
+        cov[seg.start] = factor_noise.sample_crosscov(resid, max_lag)
+        if w_fixed is None:
+            wts[seg.start] = sim.omega_weights(null[:, :, seg], mixing[seg], t2s, tes)
+        else:
+            wts[seg.start] = w_fixed
+
+    # As in observed_d: each half's betas take the other half's weights.
+    pairs = [(second, wts[first.start]), (first, wts[second.start])]
+    return {
+        name: np.mean(
+            [
+                factor_noise.factor_bias_half(
+                    cov[seg.start],
+                    *tables[seg.start],
+                    wt,
+                    aop,
+                    rank=1,
+                    pool=pool,
+                )
+                for seg, wt in pairs
+            ],
+            axis=0,
+        )
+        for name, pool in FD_VARIANTS.items()
+    }
 
 
 def run_one(spec, args, rng):
@@ -90,6 +132,9 @@ def run_one(spec, args, rng):
     print(f"  all {n_t - 1} nonzero shifts in {time.perf_counter() - t0:.0f} s", flush=True)
 
     boot_shifts = np.linspace(0, n_t, args.boot_shifts, endpoint=False).astype(int) + 1
+    if args.factor:
+        return factor_rows(spec, args, resid, mixing, t2s, tes, ops, w_fixed, exact, boot_shifts)
+
     boot = {key: {"bias": [], "se": []} for key in exact}
     for shift in boot_shifts:
         null = np.roll(resid, int(shift), axis=2)
@@ -142,6 +187,52 @@ def run_one(spec, args, rng):
     return rows
 
 
+def factor_rows(spec, args, resid, mixing, t2s, tes, ops, w_fixed, exact, shifts):
+    """Rows of the factor-model check: exact mean and each variant's bias."""
+    n_t, n_c = mixing.shape
+    aop = ops["s0"] - ops["t2"]
+    tables = {}
+    for seg in halves(n_t):
+        design = sim.fit_full_model(np.zeros((1, 1, seg.stop - seg.start)), mixing[seg])[3]
+        tables[seg.start] = (
+            factor_noise.lag_table(mixing[seg], args.fd_lag),
+            factor_noise.q_table(design),
+        )
+
+    bias = {key: {name: [] for name in FD_VARIANTS} for key in exact}
+    for shift in shifts:
+        t0 = time.perf_counter()
+        null = np.roll(resid, int(shift), axis=2)
+        for key in exact:
+            fixed = w_fixed if key == "fixed" else None
+            out = factor_bias(null, mixing, t2s, tes, aop, tables, args.fd_lag, fixed)
+            for name, val in out.items():
+                bias[key][name].append(val)
+
+        print(f"  factor model, shift {shift}: {time.perf_counter() - t0:.0f} s", flush=True)
+
+    rows = []
+    for key in exact:
+        for c in range(n_c):
+            row = {
+                "run": spec["name"],
+                "weights": key,
+                "component": c,
+                "dof": min(halves(n_t)[0].stop, n_t - halves(n_t)[1].start) - n_c,
+                "se": np.nan,
+                "exact_mean": exact[key][:, c].mean(),
+                "exact_sd": exact[key][:, c].std(),
+            }
+            for name in FD_VARIANTS:
+                vals = np.array(bias[key][name])[:, c]
+                row[f"{name}_bias"] = vals.mean()
+                row[f"{name}_bias_sd"] = vals.std(ddof=1)
+
+            rows.append(row)
+
+    return rows
+
+
 def main():
     """Run the check for each requested run and write one TSV."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -156,6 +247,8 @@ def main():
     ar_group = parser.add_mutually_exclusive_group()
     ar_group.add_argument("--no-ar-pool", action="store_true")
     ar_group.add_argument("--hybrid", action="store_true")
+    parser.add_argument("--factor", action="store_true")
+    parser.add_argument("--fd-lag", type=int, default=5)
     args = parser.parse_args()
 
     logging.disable(logging.WARNING)
@@ -170,6 +263,18 @@ def main():
         df.to_csv(args.out_tsv, sep="\t", index=False)
 
     for (run, key), g in df.groupby(["run", "weights"], sort=False):
+        if args.factor:
+            # No SE in this mode: report on the scale of the exact SD instead.
+            print(
+                f"{run[:40]:40s} {key:8s}: "
+                + ", ".join(
+                    f"(exact - {name}) / exact SD "
+                    f"{np.median((g['exact_mean'] - g[f'{name}_bias']) / g['exact_sd']):+.3f}"
+                    for name in FD_VARIANTS
+                )
+            )
+            continue
+
         print(
             f"{run[:40]:40s} {key:8s} dof {g['dof'].iloc[0]:3d}: "
             f"exact mean / SE {np.median(g['exact_mean'] / g['se']):+.3f}, "
