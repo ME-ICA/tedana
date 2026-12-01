@@ -203,6 +203,20 @@ as ICA-AROMA combines this metric with its "edge fraction" metric,
 which has not been implemented in tedana.
 As such, any decision-tree thresholds based on this metric must be considered experimental.
 
+:func:`tedana.metrics.external.calculate_max_rp_corr_chance`
+
+The chance level of ``max_rp_corr`` depends on how slowly the component and the regressors vary:
+slowly drifting time series correlate by chance far more often than white ones.
+When the external regressor configuration sets ``"chance": true``,
+tedana estimates a per-component chance level as the larger of two 99th percentiles:
+one over circular shifts of the raw regressors (each shifted series is detrended again),
+and one over phase-randomized copies of the component time series with the regressors fixed.
+In simulations with 200-300 volumes, components unrelated to motion exceeded this chance level
+in 1-3% of cases, while they exceeded the 99th percentile of shifts of the already detrended
+regressors in 8-15%.
+In very short scans (about 75 volumes), neither null separates slow drift from slowly drifting
+motion.
+
 
 countnoise
 ==========

@@ -354,6 +354,20 @@ as ICA-AROMA combines this metric with its "edge fraction" metric,
 which has not been implemented in tedana.
 As such, any decision-tree thresholds based on this metric must be considered experimental.
 
+An optional field for ``"max_rp_corr"`` is **"chance"**.
+If ``"chance": true``, tedana also adds a ``max_rp_corr {regress_ID} model chance`` column:
+a chance level for each component.
+It is the larger of two 99th percentiles of ``max_rp_corr``: one over 200 circular shifts of
+the regressors (each shifted series is detrended again), and one over 200 phase-randomized
+copies of the component time series (which keep the component's power spectrum).
+Slowly varying components correlate with slowly drifting motion traces by chance far more
+often than fast ones, so a fixed threshold such as 0.5 does not have a fixed
+false-positive rate; comparing the metric with this column does.
+For example, a node can reject a component when ``max_rp_corr motion model`` is greater than
+``max_rp_corr motion model chance``.
+It is off by default because it is several times slower than ``max_rp_corr`` itself.
+``"chance"`` can only be used when ``statistic`` is ``"max_rp_corr"``.
+
 
 Nodes in the decision tree
 ==========================

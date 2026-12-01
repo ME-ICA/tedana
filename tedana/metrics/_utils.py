@@ -10,6 +10,33 @@ from scipy import stats
 LGR = logging.getLogger("GENERAL")
 
 
+def phase_randomize(*, arr: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Phase-randomize each column of a (T x K) array, keeping its power spectrum.
+
+    Parameters
+    ----------
+    arr : (T x K) array_like
+        Time series, one per column. The mean of each column is removed.
+    rng : numpy.random.Generator
+        Random number generator.
+
+    Returns
+    -------
+    surrogates : (T x K) numpy.ndarray
+        Surrogate time series with the same power spectra and random phases.
+    """
+    arr = np.asarray(arr, dtype=float)
+    n_vols = arr.shape[0]
+    spectrum = np.fft.rfft(arr - arr.mean(axis=0), axis=0)
+    phases = rng.uniform(0, 2 * np.pi, spectrum.shape)
+    phases[0] = 0
+    if n_vols % 2 == 0:
+        # The Nyquist bin of a real signal must stay real
+        phases[-1] = 0
+
+    return np.fft.irfft(np.abs(spectrum) * np.exp(1j * phases), n=n_vols, axis=0)
+
+
 def dependency_resolver(
     dict_: Dict, requested_metrics: List[str], base_inputs: List[str]
 ) -> List[str]:
