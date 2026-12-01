@@ -75,11 +75,26 @@ def observed_d(null, mixing, t2s, tes, ops, w_fixed=None):
     return (d_first + d_second) / 2
 
 
-def factor_bias(null, mixing, t2s, tes, aop, tables, max_lag, w_fixed):
+def factor_tables(mixing, max_lag):
+    """Per-half lookup tables of the factor model: {start: (lag table, q table)}."""
+    n_t = mixing.shape[0]
+    tables = {}
+    for seg in halves(n_t):
+        design = sim.fit_full_model(np.zeros((1, 1, seg.stop - seg.start)), mixing[seg])[3]
+        tables[seg.start] = (
+            factor_noise.lag_table(mixing[seg], max_lag),
+            factor_noise.q_table(design),
+        )
+
+    return tables
+
+
+def factor_bias(null, mixing, t2s, tes, aop, tables, max_lag, w_fixed=None):
     """Bias of the cross-fitted D from the factor model: {weighting: {variant: (C,)}}.
 
     The fit depends only on each half's residuals, so each half is fit once per
-    variant and evaluated with both weightings.
+    variant and evaluated with both weightings (cross-fitted only if ``w_fixed``
+    is None).
     """
     first, second = halves(null.shape[2])
     fits, w_cross = {}, {}
@@ -94,10 +109,10 @@ def factor_bias(null, mixing, t2s, tes, aop, tables, max_lag, w_fixed):
         w_cross[seg.start] = sim.omega_weights(null[:, :, seg], mixing[seg], t2s, tes)
 
     # As in observed_d: each half's betas take the other half's weights.
-    pairs = {
-        "crossfit": [(second, w_cross[first.start]), (first, w_cross[second.start])],
-        "fixed": [(second, w_fixed), (first, w_fixed)],
-    }
+    pairs = {"crossfit": [(second, w_cross[first.start]), (first, w_cross[second.start])]}
+    if w_fixed is not None:
+        pairs["fixed"] = [(second, w_fixed), (first, w_fixed)]
+
     return {
         key: {
             name: np.mean(
@@ -209,14 +224,7 @@ def factor_rows(spec, args, resid, mixing, t2s, tes, ops, w_fixed, exact, shifts
     """Rows of the factor-model check: exact mean and each variant's bias."""
     n_t, n_c = mixing.shape
     aop = ops["s0"] - ops["t2"]
-    tables = {}
-    for seg in halves(n_t):
-        design = sim.fit_full_model(np.zeros((1, 1, seg.stop - seg.start)), mixing[seg])[3]
-        tables[seg.start] = (
-            factor_noise.lag_table(mixing[seg], args.fd_lag),
-            factor_noise.q_table(design),
-        )
-
+    tables = factor_tables(mixing, args.fd_lag)
     bias = {key: {name: [] for name in FD_VARIANTS} for key in exact}
     for shift in shifts:
         t0 = time.perf_counter()

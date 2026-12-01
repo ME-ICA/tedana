@@ -2706,3 +2706,81 @@ test), and measure its misfit on real residuals at lags beyond the fitted ones.
 If the rolled null explains the gap, the comparison is at fault, not the
 model. If the misfit does, the model needs longer-memory dynamics. Until then
 the hybrid stays the bias correction.
+
+### Why the factor model fails on real data (2026-12-01): neither the null nor long memory
+
+Two diagnostics, as planned above.
+
+**1. The factor model on the rolled null in the simulator.**
+`null_construction.py --factor`: the same 10 datasets, seed and settings as the
+earlier null-construction runs, with the factor model's bias computed on the
+same 5 nulls per arm as the hybrid bootstrap (cross-fitted weights). The hybrid
+columns reproduce the earlier runs (V1: −0.02 rolled, −0.12 fresh; shared T2\*
+noise: −0.14 rolled). Exact − estimate in bootstrap-SE units, mean over
+datasets (SE over datasets in parentheses):
+
+| Setting | Null | Hybrid | fd1 | fd1, pooled |
+|---|---|---|---|---|
+| V1 | fresh | −0.12 (0.02) | +0.05 (0.02) | −0.02 (0.02) |
+| | rolled | −0.02 (0.02) | +0.20 (0.02) | +0.11 (0.02) |
+| Shared T2\* noise | fresh | −0.26 (0.01) | −0.10 (0.02) | −0.10 (0.02) |
+| | rolled | −0.14 (0.02) | +0.06 (0.04) | +0.00 (0.03) |
+
+- **The rolled null does not explain the real-data gap.** It moves the factor
+  model's gap by +0.10 to +0.16 SE relative to fresh noise, in both settings:
+  the opposite direction from the real gaps (−0.12 to −1.04). As for the
+  hybrid, the rolled null is lenient, so the real-data shift checks, if
+  anything, understate how far the factor model is off on new noise.
+- **On noise in its class, the factor model beats the hybrid on both nulls**
+  (shared noise, rolled: 0.00 pooled against −0.14). On real data it is worse.
+  So real residuals are outside the model's class in a way that matters.
+
+**2. Misfit on real residuals beyond the fitted lags.** `factor_misfit.py`:
+the model (lags 0–5) is fit to each cross-fitting half of the unshifted
+residuals of the three DIVA runs (stride 2), and its predicted residual
+cross-covariances are compared with the sample ones at lags 0–40. Two sums over
+voxels, relative to the sample lag-0 value: `atrace` = Σ_v w_v tr(A_v C_v(k)),
+the combination D's bias is built from (w = the other half's ω, each
+component's normalized, averaged over components), and `diag` = the total
+autocovariance over echoes. Reference: 3 simulated datasets per oracle setting
+(in the model's class). Observed − predicted, summed over each lag band, mean
+over halves:
+
+| Source | Variant | `atrace` 0–5 | `atrace` 6–20 | `atrace` 21–40 | `diag` 0–5 | `diag` 6–20 |
+|---|---|---|---|---|---|---|
+| Bubbles EIRT | fd1 / pooled | −0.07 / −0.15 | −0.05 / +0.01 | −0.03 / −0.04 | −0.02 / +0.05 | −0.00 / −0.03 |
+| Bubbles arithmetic | fd1 / pooled | −0.10 / −0.06 | −0.03 / −0.02 | −0.00 / −0.02 | −0.02 / +0.04 | +0.02 / −0.03 |
+| Buttercup SORPF | fd1 / pooled | −0.09 / −0.06 | +0.01 / −0.02 | +0.00 / −0.01 | −0.02 / +0.01 | +0.01 / −0.01 |
+| Sim, V1 | fd1 / pooled | +0.08 / +0.03 | +0.06 / +0.02 | +0.00 / −0.03 | −0.04 / +0.01 | −0.03 / +0.01 |
+| Sim, shared T2\* | fd1 / pooled | −0.02 / −0.02 | −0.04 / −0.06 | +0.05 / +0.04 | −0.03 / −0.00 | −0.01 / +0.00 |
+
+- **No long-memory misfit.** Beyond lag 5, the real misfit (−0.05 to +0.01)
+  is within the range the simulator shows from sampling error alone. This
+  agrees with the earlier AR-misfit check of the sieve (lags 3–15).
+- **The misfit is inside the fitted lags, in the bias-relevant combination.**
+  The total autocovariance (`diag`) is fit about as well as in the simulator,
+  but the model overpredicts `atrace` by 6–15% of lag 0 on every real run and
+  variant. Overpredicting it overstates the bias, which is the direction of
+  the real-data gap. In the simulator, the sign of this misfit matches the
+  sign of the oracle gap in both settings (V1 positive, shared negative).
+  Across runs it does not track the size of the gap closely; the worst case,
+  pooled on Bubbles EIRT (−0.15), does go with the largest gap (−1.04).
+
+**Reading.** The factor model fails on real data because diagonal-plus-rank-1
+does not capture real noise's echo structure, and the least-squares fit, which
+weights every echo entry equally, puts its error along A = P_S0 − P_T2, the
+direction that sets D's bias. Not because of the null construction, and not
+because of memory beyond lag 5. An earlier, unrelated echo-misfit study (of
+component betas against the S0 + T2\* line, branch `misfit`) traced real
+departures from a single-compartment echo model mostly to partial volume at
+the mask edge; the same may hold for the noise.
+
+**Next (candidates, not started).**
+
+- Check whether the per-voxel `atrace` misfit concentrates at the mask edge
+  (needs per-voxel output from `factor_misfit.py`).
+- Fit the model so that the A direction is weighted (for example, add
+  tr(A C(k)) as an explicit fit target), or with rank 2 on real data, and
+  rerun the real-data shift check.
+- Until one of these closes the real-data gap, the hybrid stays the bias
+  correction.

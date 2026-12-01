@@ -6,7 +6,7 @@ Usage::
         [--boot-reps R] [--n-boot B] [--seed S] [--temporal-ar A]
         [--echo-corr R] [--echo-sd-growth G] [--physio-frac F]
         [--physio-spread S] [--physio-ar A] [--physio-profile {t2s,s0}]
-        [--voxel-sd-spread S] [--echo-rotate {same,other}]
+        [--voxel-sd-spread S] [--echo-rotate {same,other}] [--factor [--fd-lag L]]
 
 V2 tests the bootstrap on the full-model residuals of real data, circularly
 shifted in time. That noise is not fresh stationary noise: it was projected off
@@ -29,6 +29,10 @@ hybrid bootstrap is run on two nulls, both with every true beta zero:
 Each arm reports exact - bootstrap bias in units of the bootstrap SE, as in
 ``shift_exact.py``. If the rolled arm shows a negative gap that the fresh arm
 does not, the gap on real data is (at least partly) the null construction's.
+
+``--factor`` adds the low-rank-plus-diagonal model's bias (``factor_noise``,
+as in ``shift_exact.py --factor``) on the same nulls, so the same question can
+be asked of it.
 """
 
 import argparse
@@ -93,6 +97,10 @@ def run_dataset(i_ds, args, rng):
     def fresh_noise():
         return scale * sim.make_noise(cond, rng, ds["mask"], t2s, tes, fields=ds["noise_fields"])
 
+    if args.factor:
+        aop = ops["s0"] - ops["t2"]
+        tables = shift_exact.factor_tables(mixing, args.fd_lag)
+
     rows = []
     for arm in ("rolled", "fresh"):
         t0 = time.perf_counter()
@@ -112,27 +120,37 @@ def run_dataset(i_ds, args, rng):
 
         exact = np.array(exact)
         bias, se = [], []
+        fd = {name: [] for name in shift_exact.FD_VARIANTS} if args.factor else {}
         for null in nulls:
             res = bootstrap(null, ds, rng, args.n_boot, echo_rotate=args.echo_rotate)
             obs = shift_exact.observed_d(null, mixing, t2s, tes, ops)
             bias.append(obs - res["d"])
             se.append(res["d_se"])
+            if args.factor:
+                # Draws no random numbers, so the bootstrap columns match a run without it.
+                out = shift_exact.factor_bias(null, mixing, t2s, tes, aop, tables, args.fd_lag)
+                for name in fd:
+                    fd[name].append(out["crossfit"][name])
 
         bias, se = np.array(bias), np.mean(se, axis=0)
+        fd = {name: np.array(val) for name, val in fd.items()}
         for c in range(n_c):
-            rows.append(
-                {
-                    "dataset": i_ds,
-                    "arm": arm,
-                    "component": c,
-                    "se": se[c],
-                    "exact_mean": exact[:, c].mean(),
-                    "exact_mean_mcse": exact[:, c].std(ddof=1) / np.sqrt(len(exact)),
-                    "exact_sd": exact[:, c].std(ddof=1),
-                    "boot_bias": bias[:, c].mean(),
-                    "boot_bias_sd": bias[:, c].std(ddof=1),
-                }
-            )
+            row = {
+                "dataset": i_ds,
+                "arm": arm,
+                "component": c,
+                "se": se[c],
+                "exact_mean": exact[:, c].mean(),
+                "exact_mean_mcse": exact[:, c].std(ddof=1) / np.sqrt(len(exact)),
+                "exact_sd": exact[:, c].std(ddof=1),
+                "boot_bias": bias[:, c].mean(),
+                "boot_bias_sd": bias[:, c].std(ddof=1),
+            }
+            for name, val in fd.items():
+                row[f"{name}_bias"] = val[:, c].mean()
+                row[f"{name}_bias_sd"] = val[:, c].std(ddof=1)
+
+            rows.append(row)
 
         elapsed = time.perf_counter() - t0
         print(f"dataset {i_ds}, {arm}: {elapsed:.0f} s", flush=True)
@@ -148,7 +166,12 @@ def report(df):
         gap_z=(df["exact_mean"] - df["boot_bias"]) / df["se"],
         sd_ratio=df["exact_sd"] / df["se"],
     )
-    per = df.groupby(["arm", "dataset"])[["exact_z", "boot_z", "gap_z", "sd_ratio"]].mean()
+    fd_names = [name for name in shift_exact.FD_VARIANTS if f"{name}_bias" in df]
+    for name in fd_names:
+        df[f"{name}_gap_z"] = (df["exact_mean"] - df[f"{name}_bias"]) / df["se"]
+
+    cols = ["exact_z", "boot_z", "gap_z", "sd_ratio"] + [f"{n}_gap_z" for n in fd_names]
+    per = df.groupby(["arm", "dataset"])[cols].mean()
     print(per.round(3).to_string())
     for arm, g in per.groupby(level="arm"):
         gap = g["gap_z"]
@@ -157,6 +180,12 @@ def report(df):
             f"{gap.std(ddof=1) / np.sqrt(len(gap)):.3f}), exact {g['exact_z'].mean():+.3f}, "
             f"bootstrap {g['boot_z'].mean():+.3f}, exact SD / SE {g['sd_ratio'].mean():.3f}"
         )
+        for name in fd_names:
+            gap = g[f"{name}_gap_z"]
+            print(
+                f"{arm:6s}: exact - {name} {gap.mean():+.3f} "
+                f"(SE over datasets {gap.std(ddof=1) / np.sqrt(len(gap)):.3f})"
+            )
 
 
 def main():
@@ -188,6 +217,15 @@ def main():
             "the segment's own residuals or from the other half's."
         ),
     )
+    parser.add_argument(
+        "--factor",
+        action="store_true",
+        help=(
+            "Also compute the low-rank-plus-diagonal model's bias (shift_exact.FD_VARIANTS, "
+            "cross-fitted weights) on the same nulls as the bootstrap."
+        ),
+    )
+    parser.add_argument("--fd-lag", type=int, default=5)
     args = parser.parse_args()
 
     logging.disable(logging.WARNING)
