@@ -21,6 +21,15 @@ Fitting, per voxel:
 2. At that point, B is made PSD of rank K and psi non-negative by alternating
    (principal-axis factoring): B <- rank-K part of the covariance left after
    the idiosyncratic part, psi <- diagonal fit left after B.
+3. Each echo's phi_e is then re-chosen given B, and step 2 repeated
+   (``n_outer`` rounds in all). Where the diagonal lies in h(phi_f)'s span,
+   step 1 cannot identify phi_e.
+
+phi_f is chosen in step 1 only, under the unconstrained fit, so it need not
+minimize the constrained model's error. Re-choosing it under the constrained
+fit as well (alternating with phi_e) kept the population fits exact but made
+the pooled variant's oracle gap worse under the V1 settings (+0.04 to +0.08
+SE, same realizations), so it is not done.
 
 ``pool=True`` chooses the AR coefficients once for all voxels (each voxel's
 squared error divided by its lag-0 trace, then summed), and fits psi and B per
@@ -124,8 +133,8 @@ def fit_factor(c, h, rank=1, pool=False, n_iter=50, n_outer=4, chunk=1000):
     n_g = h.shape[0]
     i_e = np.empty((n_v, n_e), dtype=int)
     j_f = np.empty(n_v, dtype=int)
+    scale = np.einsum("veek->v", c[..., :1])  # lag-0 trace, for pooled choices
     if pool:
-        scale = np.einsum("veek->v", c[..., :1])
         acc_diag = np.zeros((n_e, n_g, n_g))
         acc_off = np.zeros(n_g)
         for s0 in range(0, n_v, chunk):
@@ -169,12 +178,7 @@ def fit_factor(c, h, rank=1, pool=False, n_iter=50, n_outer=4, chunk=1000):
     nh = np.sum(h**2, axis=-1)  # G
     for i_outer in range(n_outer):
         for _ in range(n_iter):
-            target = s_b.copy()
-            target[:, idx, idx] -= psi * cross / nf[:, None]
-            val, vec = np.linalg.eigh(target)
-            val = np.maximum(val[:, -rank:], 0)
-            vec = vec[:, :, -rank:]
-            b = np.einsum("vek,vk,vfk->vef", vec, val, vec)
+            b = _psd_part(s_b, psi * cross / nf[:, None], rank)
             resid_d = d - b[:, idx, idx][..., None] * hf[:, None, :]
             psi = np.maximum(np.sum(resid_d * hi, -1) / ni, 0)
 
@@ -187,8 +191,9 @@ def fit_factor(c, h, rank=1, pool=False, n_iter=50, n_outer=4, chunk=1000):
         coef = np.maximum(resid_d @ h.T / nh, 0)  # V, E, G
         sse = np.sum(resid_d**2, -1)[..., None] - 2 * coef * (resid_d @ h.T) + coef**2 * nh
         if pool:
-            norm = np.einsum("veek->v", c[..., :1])[:, None, None]
-            i_e = np.broadcast_to(np.argmin(np.sum(sse / norm, axis=0), axis=-1), (n_v, n_e))
+            i_e = np.broadcast_to(
+                np.argmin(np.sum(sse / scale[:, None, None], axis=0), axis=-1), (n_v, n_e)
+            )
         else:
             i_e = np.argmin(sse, axis=-1)
 
@@ -200,10 +205,26 @@ def fit_factor(c, h, rank=1, pool=False, n_iter=50, n_outer=4, chunk=1000):
     return psi, i_e, b, j_f
 
 
-def factor_bias_half(c, h, qtab, weights, aop, rank=1, pool=False):
-    """E[D_half] (C,) from the fitted model, by the trace formula."""
-    psi, i_e, b, j_f = fit_factor(c, h, rank=rank, pool=pool)
+def _psd_part(s_b, idio_proj, rank):
+    """Rank-K PSD part of ``s_b`` after removing the idiosyncratic part's projection."""
+    target = s_b.copy()
+    idx = np.arange(s_b.shape[1])
+    target[:, idx, idx] -= idio_proj
+    val, vec = np.linalg.eigh(target)
+    val = np.maximum(val[:, -rank:], 0)
+    vec = vec[:, :, -rank:]
+    return np.einsum("vek,vk,vfk->vef", vec, val, vec)
+
+
+def bias_from_fit(fit, qtab, weights, aop):
+    """E[D_half] (C,) from a fitted model (``fit_factor``'s output), by the trace formula."""
+    psi, i_e, b, j_f = fit
     a_diag = np.einsum("vee->ve", aop)
     idio = np.einsum("ve,vec->vc", a_diag * psi, qtab[i_e])
     shared = np.einsum("vef,vfe->v", aop, b)[:, None] * qtab[j_f]
     return np.sum(weights * (idio + shared), axis=0)
+
+
+def factor_bias_half(c, h, qtab, weights, aop, rank=1, pool=False):
+    """E[D_half] (C,) from the fitted model, by the trace formula."""
+    return bias_from_fit(fit_factor(c, h, rank=rank, pool=pool), qtab, weights, aop)

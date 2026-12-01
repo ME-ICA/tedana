@@ -4,7 +4,7 @@ Usage::
 
     python shift_exact.py SPECS_JSON OUT_TSV --runs NAME ... [--boot-shifts K]
         [--stride S] [--n-boot B] [--seed N] [--ar-order P]
-        [--no-ar-pool | --hybrid] [--factor] [--fd-lag L]
+        [--no-ar-pool | --hybrid] [--factor [--fd-lag L] [--skip-exact]]
 
 On the circular-shift null of ``run_v2.py`` every true beta is zero, so the true
 D is zero and the bias of the uncorrected (observed) D is its mean over the null.
@@ -75,36 +75,46 @@ def observed_d(null, mixing, t2s, tes, ops, w_fixed=None):
     return (d_first + d_second) / 2
 
 
-def factor_bias(null, mixing, t2s, tes, aop, tables, max_lag, w_fixed=None):
-    """Bias of the cross-fitted D from the factor model, for each variant."""
+def factor_bias(null, mixing, t2s, tes, aop, tables, max_lag, w_fixed):
+    """Bias of the cross-fitted D from the factor model: {weighting: {variant: (C,)}}.
+
+    The fit depends only on each half's residuals, so each half is fit once per
+    variant and evaluated with both weightings.
+    """
     first, second = halves(null.shape[2])
-    cov, wts = {}, {}
+    fits, w_cross = {}, {}
     for seg in (first, second):
         resid = sim.fit_full_model(null[:, :, seg], mixing[seg])[2]
-        cov[seg.start] = factor_noise.sample_crosscov(resid, max_lag)
-        if w_fixed is None:
-            wts[seg.start] = sim.omega_weights(null[:, :, seg], mixing[seg], t2s, tes)
-        else:
-            wts[seg.start] = w_fixed
+        cov = factor_noise.sample_crosscov(resid, max_lag)
+        h = tables[seg.start][0]
+        fits[seg.start] = {
+            name: factor_noise.fit_factor(cov, h, rank=1, pool=pool)
+            for name, pool in FD_VARIANTS.items()
+        }
+        w_cross[seg.start] = sim.omega_weights(null[:, :, seg], mixing[seg], t2s, tes)
 
     # As in observed_d: each half's betas take the other half's weights.
-    pairs = [(second, wts[first.start]), (first, wts[second.start])]
+    pairs = {
+        "crossfit": [(second, w_cross[first.start]), (first, w_cross[second.start])],
+        "fixed": [(second, w_fixed), (first, w_fixed)],
+    }
     return {
-        name: np.mean(
-            [
-                factor_noise.factor_bias_half(
-                    cov[seg.start],
-                    *tables[seg.start],
-                    wt,
-                    aop,
-                    rank=1,
-                    pool=pool,
-                )
-                for seg, wt in pairs
-            ],
-            axis=0,
-        )
-        for name, pool in FD_VARIANTS.items()
+        key: {
+            name: np.mean(
+                [
+                    factor_noise.bias_from_fit(
+                        fits[seg.start][name],
+                        tables[seg.start][1],
+                        wt,
+                        aop,
+                    )
+                    for seg, wt in segs
+                ],
+                axis=0,
+            )
+            for name in FD_VARIANTS
+        }
+        for key, segs in pairs.items()
     }
 
 
@@ -113,11 +123,20 @@ def run_one(spec, args, rng):
     t0 = time.perf_counter()
     data, t2s, _, tes, mixing = real_null.load_run(spec, args.stride)
     n_t, n_c = mixing.shape
+    if args.boot_shifts >= n_t:
+        # More would include shift n_t (shift 0, excluded from the exact mean) or repeats.
+        raise ValueError(f"--boot-shifts must be below the run's {n_t} volumes")
+
     w_fixed = sim.omega_weights(data, mixing, t2s, tes)
     resid = sim.fit_full_model(data, mixing)[2]
     del data
     ops = sim.projection_ops(*sim.bases(t2s, tes))
     print(f"{spec['name']}: loaded in {time.perf_counter() - t0:.0f} s", flush=True)
+
+    boot_shifts = np.linspace(0, n_t, args.boot_shifts, endpoint=False).astype(int) + 1
+    if args.skip_exact:
+        nan = {key: np.full((1, n_c), np.nan) for key in ("crossfit", "fixed")}
+        return factor_rows(spec, args, resid, mixing, t2s, tes, ops, w_fixed, nan, boot_shifts)
 
     t0 = time.perf_counter()
     exact = {"crossfit": [], "fixed": []}
@@ -131,7 +150,6 @@ def run_one(spec, args, rng):
     exact = {key: np.array(val) for key, val in exact.items()}  # (n_t, C)
     print(f"  all {n_t - 1} nonzero shifts in {time.perf_counter() - t0:.0f} s", flush=True)
 
-    boot_shifts = np.linspace(0, n_t, args.boot_shifts, endpoint=False).astype(int) + 1
     if args.factor:
         return factor_rows(spec, args, resid, mixing, t2s, tes, ops, w_fixed, exact, boot_shifts)
 
@@ -203,11 +221,10 @@ def factor_rows(spec, args, resid, mixing, t2s, tes, ops, w_fixed, exact, shifts
     for shift in shifts:
         t0 = time.perf_counter()
         null = np.roll(resid, int(shift), axis=2)
+        out = factor_bias(null, mixing, t2s, tes, aop, tables, args.fd_lag, w_fixed)
         for key in exact:
-            fixed = w_fixed if key == "fixed" else None
-            out = factor_bias(null, mixing, t2s, tes, aop, tables, args.fd_lag, fixed)
-            for name, val in out.items():
-                bias[key][name].append(val)
+            for name in FD_VARIANTS:
+                bias[key][name].append(out[key][name])
 
         print(f"  factor model, shift {shift}: {time.perf_counter() - t0:.0f} s", flush=True)
 
@@ -249,7 +266,17 @@ def main():
     ar_group.add_argument("--hybrid", action="store_true")
     parser.add_argument("--factor", action="store_true")
     parser.add_argument("--fd-lag", type=int, default=5)
+    parser.add_argument(
+        "--skip-exact",
+        action="store_true",
+        help=(
+            "With --factor, skip the exact mean over all shifts (written as NaN), "
+            "to take it from an earlier run with the same runs and stride."
+        ),
+    )
     args = parser.parse_args()
+    if args.skip_exact and not args.factor:
+        parser.error("--skip-exact requires --factor")
 
     logging.disable(logging.WARNING)
     rng = np.random.default_rng(args.seed)
