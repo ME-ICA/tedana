@@ -84,19 +84,16 @@
         "slice_group_F": [
             "map weight",
             "mask",
-            "mixing",
             "slice_info"
         ],
         "slice_group_p": [
             "map weight",
             "mask",
-            "mixing",
             "slice_info"
         ],
         "slice_group_amp": [
             "map weight",
             "mask",
-            "mixing",
             "slice_info"
         ],
         "map FT2": [

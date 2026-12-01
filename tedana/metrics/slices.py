@@ -43,8 +43,6 @@ def load_slice_info(
     *,
     slice_timing: Union[str, List[float], npt.NDArray],
     n_slices_by_axis: Tuple[int, int, int],
-    tr: float,
-    slice_time_reference: Union[float, None] = None,
 ) -> Dict:
     """Determine slice-acquisition groups from slice timing information.
 
@@ -60,19 +58,12 @@ def load_slice_info(
         Slice times given as values are assumed to follow the third (``k``) axis.
     n_slices_by_axis : tuple of int
         The spatial dimensions of the data.
-    tr : float
-        Repetition time, in seconds.
-    slice_time_reference : float or None, optional
-        If slice-timing correction was applied to the data, the time (in seconds) to which slices
-        were shifted (e.g., fMRIPrep's ``StartTime``). This enables the STC transfer
-        term in :func:`calculate_slice_group_structure`. Default is None.
 
     Returns
     -------
     slice_info : dict
-        Dictionary with the keys "axis" (the slice axis), "groups" (the acquisition group of each
-        slice), and "shifts" (the slice-timing correction shift of each slice, in volumes,
-        or None).
+        Dictionary with the keys "axis" (the slice axis) and "groups" (the acquisition group of
+        each slice).
     """
     direction = "k"
     multiband_factor = None
@@ -106,7 +97,6 @@ def load_slice_info(
 
     axis = SLICE_AXES[direction.rstrip("-")]
     n_slices = n_slices_by_axis[axis]
-    shifts = None
     if slice_times is not None:
         slice_times = np.asarray(slice_times, dtype=float)
         if slice_times.size != n_slices:
@@ -120,8 +110,6 @@ def load_slice_info(
             slice_times = slice_times[::-1]
 
         groups = group_slice_times(slice_times)
-        if slice_time_reference is not None:
-            shifts = (slice_times - slice_time_reference) / tr
     else:
         multiband_factor = int(multiband_factor)
         if n_slices % multiband_factor:
@@ -131,8 +119,6 @@ def load_slice_info(
             )
 
         groups = np.arange(n_slices) % (n_slices // multiband_factor)
-        if slice_time_reference is not None:
-            LGR.warning("slice_time_reference is ignored because no slice times are available.")
 
     n_groups = np.unique(groups).size
     if n_groups > n_slices / 2:
@@ -142,7 +128,7 @@ def load_slice_info(
             "and will be NaN."
         )
 
-    return {"axis": axis, "groups": groups, "shifts": shifts}
+    return {"axis": axis, "groups": groups}
 
 
 def _residual_profiles(
@@ -173,31 +159,7 @@ def _residual_profiles(
     return residuals
 
 
-def _stc_transfer(mixing: npt.NDArray, shifts: npt.NDArray) -> npt.NDArray:
-    """Compute the expected log-energy change of each component and slice from misalignment.
-
-    For a component time course with power spectrum P(f), misaligning it by d volumes scales its
-    parameter estimates by g(d) = sum_f P(f) cos(2 pi f d) / sum_f P(f).
-
-    Returns
-    -------
-    transfer : (S x C) numpy.ndarray
-        2 * log|g(d_s)| for each slice s and component.
-    """
-    n_vols = mixing.shape[0]
-    power = np.abs(np.fft.rfft(mixing - mixing.mean(axis=0), axis=0)) ** 2
-    weights = np.full(power.shape[0], 2.0)
-    weights[0] = 0
-    if n_vols % 2 == 0:
-        weights[-1] = 1
-
-    freqs = np.fft.rfftfreq(n_vols)
-    power = power * weights[:, None]
-    gain = np.cos(2 * np.pi * shifts[:, None] * freqs[None, :]) @ power / power.sum(axis=0)
-    return 2 * np.log(np.maximum(np.abs(gain), 1e-3))
-
-
-def _group_f(residuals: npt.NDArray, labels: npt.NDArray, n_covariates: int) -> Tuple:
+def _group_f(residuals: npt.NDArray, labels: npt.NDArray) -> Tuple:
     """One-way ANOVA of residuals on group labels."""
     n_groups = labels.max() + 1
     counts = np.bincount(labels, minlength=n_groups)
@@ -205,7 +167,7 @@ def _group_f(residuals: npt.NDArray, labels: npt.NDArray, n_covariates: int) -> 
     grand = residuals.mean()
     ss_between = (counts * (means - grand) ** 2).sum()
     ss_total = ((residuals - grand) ** 2).sum()
-    df_between = n_groups - 1 - n_covariates
+    df_between = n_groups - 1
     df_within = residuals.size - n_groups
     if df_between < 1 or df_within < 1 or ss_total == ss_between:
         return np.nan, np.nan, np.nan
@@ -219,7 +181,6 @@ def calculate_slice_group_structure(
     maps: npt.NDArray,
     mask: Union[nb.Nifti1Image, npt.NDArray],
     slice_info: Dict,
-    mixing: Union[npt.NDArray, None] = None,
     min_voxels: int = 50,
     median_window: int = 7,
 ) -> Tuple[npt.NDArray, npt.NDArray, npt.NDArray]:
@@ -242,11 +203,6 @@ def calculate_slice_group_structure(
         Mask defining the voxels in ``maps``, in the acquisition grid of the data.
     slice_info : dict
         Output of :func:`load_slice_info`.
-    mixing : (T x C) array_like or None, optional
-        Mixing matrix. Required when ``slice_info["shifts"]`` is not None.
-        In that case, the profile change expected from slice-timing correction
-        (``phi * transfer``, with ``phi`` in [0, 1] fitted per component)
-        is removed before the test. Default is None.
     min_voxels : int, optional
         Slices with fewer voxels in the mask are excluded. Default is 50.
     median_window : int, optional
@@ -270,11 +226,9 @@ def calculate_slice_group_structure(
     autocorrelation along the slice axis does not inflate it.
     On null maps (phase-randomized time courses) the p-values are calibrated.
 
-    Slice-timing correction with Fourier interpolation does not attenuate a continuous signal.
-    However, if a component's time course is misaligned with a slice (e.g., a volume-locked
-    artifact after slice-timing correction), its parameter estimates in that slice are scaled by
-    a factor that depends on the slice's time shift and the component's power spectrum.
-    The optional transfer term removes that pattern.
+    Slice-timing correction is not modeled. On one multiband dataset, a term that removed the
+    profile expected from slice-timing correction only moved components that still showed
+    striping to just below the amplitude threshold, so it was dropped.
     """
     if isinstance(mask, nb.Nifti1Image):
         mask = np.asanyarray(mask.dataobj)
@@ -306,28 +260,10 @@ def calculate_slice_group_structure(
         LGR.warning("Too few slices per acquisition group to calculate slice-group metrics.")
         return f_values, p_values, amplitudes
 
-    transfer = None
-    if slice_info.get("shifts") is not None:
-        if mixing is None:
-            raise ValueError("mixing is required to model slice-timing correction.")
-
-        transfer = _stc_transfer(mixing, np.asarray(slice_info["shifts"])[good])
-
     for i_comp in range(n_components):
-        resid = residuals[good, i_comp]
-        n_covariates = 0
-        if transfer is not None:
-            trans = transfer[:, i_comp] - transfer[:, i_comp].mean()
-            denom = trans @ trans
-            phi = np.clip((trans @ (resid - resid.mean())) / denom, 0, 1) if denom > 0 else 0
-            if phi > 0:
-                resid = resid - phi * transfer[:, i_comp]
-                n_covariates = 1
-
         f_values[i_comp], p_values[i_comp], amplitudes[i_comp] = _group_f(
-            resid,
+            residuals[good, i_comp],
             labels,
-            n_covariates,
         )
 
     return f_values, p_values, amplitudes

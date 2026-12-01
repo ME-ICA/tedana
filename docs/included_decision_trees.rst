@@ -200,8 +200,10 @@ The node is placed after the :math:`\kappa` and :math:`\rho` elbows are calculat
 so it does not change them.
 This tree requires slice timing information (``--slice-timing``);
 see the description of the slice-group metrics for details.
-On 56 multiband runs of one dataset, the node rejected 27 of 1776 components that the minimal
-tree accepted (0.5% of variance per run); 1 of these 27 fit the task design, and its map was speckled.
+On 56 multiband runs of one dataset, the node rejected 31 of 1776 components that the minimal
+tree accepted (0.6% of variance per run).
+One of these 31 fit the task design, but its speckled map and its time course of steps and drifts
+indicate motion.
 This is a "demo" tree because the thresholds have not been validated on other acquisitions.
 
 

@@ -209,21 +209,14 @@ one group.
 The metrics need groups of several slices, so they are NaN for single-band data.
 The data must still be in the acquisition grid (e.g., fMRIPrep's ``run`` or ``boldref`` space).
 
-Slice-timing correction with Fourier interpolation (AFNI's ``3dTshift`` default, used by fMRIPrep)
-does not attenuate a continuous signal.
-However, a component whose time course is misaligned with a slice
-(e.g., a volume-locked artifact after slice-timing correction) has its parameter estimates in
-that slice scaled by a factor that depends on the slice's time shift and the component's power
-spectrum.
-If the slice-timing correction reference time is given (``--slice-time-reference``),
-this expected pattern, scaled by a fitted factor between 0 and 1, is removed before the test.
-
 On 56 multiband (MB3) runs of one dataset, p-values were calibrated on null maps from
 phase-randomized time courses.
 The 99th percentile of ``slice_group_amp`` on null maps was 0.19,
 and no null map reached ``slice_group_p < 0.001`` with ``slice_group_amp`` above that.
 Undoing slice-timing correction left 90% of the flagged components flagged,
 so slice-timing correction explains little of the structure.
+A term that removed the profile expected from slice-timing correction was tested and dropped:
+it only moved striped noise components to just below the amplitude threshold.
 The ``demo_slice_group`` tree rejects components with ``slice_group_p < 0.001`` and
 ``slice_group_amp > 0.33``.
 These thresholds have not yet been validated on other acquisitions.

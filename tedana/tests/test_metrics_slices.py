@@ -40,31 +40,21 @@ def test_group_slice_times():
 def test_load_slice_info(tmp_path):
     """Slice information can come from values, a sidecar, or a multiband factor."""
     shape = (N_X, N_Y, N_SLICES)
-    info = slices.load_slice_info(slice_timing=list(SLICE_TIMES), n_slices_by_axis=shape, tr=1.0)
+    info = slices.load_slice_info(slice_timing=list(SLICE_TIMES), n_slices_by_axis=shape)
     assert info["axis"] == 2
     assert np.unique(info["groups"]).size == 8
-    assert info["shifts"] is None
-
-    # Reference time gives slice-timing correction shifts in volumes
-    info = slices.load_slice_info(
-        slice_timing=SLICE_TIMES,
-        n_slices_by_axis=shape,
-        tr=2.0,
-        slice_time_reference=0.35,
-    )
-    assert np.allclose(info["shifts"], (SLICE_TIMES - 0.35) / 2.0)
 
     # Sidecar, with reversed slice order and a one-element list (as from the CLI)
     sidecar = tmp_path / "bold.json"
     metadata = {"SliceTiming": list(SLICE_TIMES), "SliceEncodingDirection": "k-"}
     sidecar.write_text(json.dumps(metadata))
-    info = slices.load_slice_info(slice_timing=[str(sidecar)], n_slices_by_axis=shape, tr=1.0)
+    info = slices.load_slice_info(slice_timing=[str(sidecar)], n_slices_by_axis=shape)
     forward = slices.group_slice_times(SLICE_TIMES[::-1])
     assert np.array_equal(info["groups"], forward)
 
     # Multiband factor only
     sidecar.write_text(json.dumps({"MultibandAccelerationFactor": MB}))
-    info = slices.load_slice_info(slice_timing=str(sidecar), n_slices_by_axis=shape, tr=1.0)
+    info = slices.load_slice_info(slice_timing=str(sidecar), n_slices_by_axis=shape)
     assert np.array_equal(info["groups"], np.arange(N_SLICES) % 8)
 
     # Slice timing along another axis
@@ -73,7 +63,6 @@ def test_load_slice_info(tmp_path):
     info = slices.load_slice_info(
         slice_timing=str(sidecar),
         n_slices_by_axis=(N_X, N_SLICES, N_X),
-        tr=1.0,
     )
     assert info["axis"] == 1
 
@@ -82,22 +71,21 @@ def test_load_slice_info_errors(tmp_path):
     """Inconsistent slice information raises errors."""
     shape = (N_X, N_Y, N_SLICES)
     with pytest.raises(ValueError, match="does not match the number of slices"):
-        slices.load_slice_info(slice_timing=SLICE_TIMES[:-1], n_slices_by_axis=shape, tr=1.0)
+        slices.load_slice_info(slice_timing=SLICE_TIMES[:-1], n_slices_by_axis=shape)
 
     sidecar = tmp_path / "bold.json"
     sidecar.write_text(json.dumps({"RepetitionTime": 1.0}))
     with pytest.raises(ValueError, match="neither 'SliceTiming' nor"):
-        slices.load_slice_info(slice_timing=str(sidecar), n_slices_by_axis=shape, tr=1.0)
+        slices.load_slice_info(slice_timing=str(sidecar), n_slices_by_axis=shape)
 
     sidecar.write_text(json.dumps({"MultibandAccelerationFactor": 5}))
     with pytest.raises(ValueError, match="not divisible"):
-        slices.load_slice_info(slice_timing=str(sidecar), n_slices_by_axis=shape, tr=1.0)
+        slices.load_slice_info(slice_timing=str(sidecar), n_slices_by_axis=shape)
 
     with pytest.raises(ValueError, match="does not exist"):
         slices.load_slice_info(
             slice_timing=str(tmp_path / "missing.json"),
             n_slices_by_axis=shape,
-            tr=1.0,
         )
 
 
@@ -109,7 +97,7 @@ def test_slice_group_structure_detects_group_pattern():
     profiles = np.zeros((N_SLICES, 2))
     profiles[:, 1] = group_effect[groups]
     maps = _maps_from_profiles(profiles, rng)
-    info = {"axis": 2, "groups": groups, "shifts": None}
+    info = {"axis": 2, "groups": groups}
     f_values, p_values, amplitudes = slices.calculate_slice_group_structure(
         maps=maps,
         mask=_mask(),
@@ -127,7 +115,7 @@ def test_slice_group_structure_null_calibration():
     """P-values of pure-noise maps are roughly uniform."""
     rng = np.random.default_rng(1)
     maps = _maps_from_profiles(np.zeros((N_SLICES, 400)), rng)
-    info = {"axis": 2, "groups": slices.group_slice_times(SLICE_TIMES), "shifts": None}
+    info = {"axis": 2, "groups": slices.group_slice_times(SLICE_TIMES)}
     _, p_values, _ = slices.calculate_slice_group_structure(
         maps=maps,
         mask=_mask(),
@@ -137,47 +125,11 @@ def test_slice_group_structure_null_calibration():
     assert np.mean(p_values < 0.5) == pytest.approx(0.5, abs=0.1)
 
 
-def test_slice_group_structure_stc_term():
-    """The slice-timing correction term removes the transfer pattern, but not other patterns."""
-    rng = np.random.default_rng(2)
-    n_vols = 200
-    groups = slices.group_slice_times(SLICE_TIMES)
-    shifts = (SLICE_TIMES - SLICE_TIMES.mean()) / 0.8
-    # White-noise time courses have strong high-frequency content, so a large transfer effect
-    mixing = rng.standard_normal((n_vols, 2))
-    transfer = slices._stc_transfer(mixing, shifts)
-    other = np.array([0.8, -0.8, 0.0, 0.5, -0.5, 0.3, -0.3, 0.0])[groups]
-    profiles = np.column_stack([transfer[:, 0], other])
-    maps = _maps_from_profiles(profiles, rng)
-    mask = _mask()
-    without = slices.calculate_slice_group_structure(
-        maps=maps,
-        mask=mask,
-        slice_info={"axis": 2, "groups": groups, "shifts": None},
-    )
-    with_stc = slices.calculate_slice_group_structure(
-        maps=maps,
-        mask=mask,
-        slice_info={"axis": 2, "groups": groups, "shifts": shifts},
-        mixing=mixing,
-    )
-    assert without[1][0] < 1e-6
-    assert with_stc[1][0] > 0.001
-    assert with_stc[1][1] < 1e-6
-
-    with pytest.raises(ValueError, match="mixing is required"):
-        slices.calculate_slice_group_structure(
-            maps=maps,
-            mask=mask,
-            slice_info={"axis": 2, "groups": groups, "shifts": shifts},
-        )
-
-
 def test_slice_group_structure_single_band():
     """Single-band data (one slice per group) give NaN metrics."""
     rng = np.random.default_rng(3)
     maps = _maps_from_profiles(np.zeros((N_SLICES, 2)), rng)
-    info = {"axis": 2, "groups": np.arange(N_SLICES), "shifts": None}
+    info = {"axis": 2, "groups": np.arange(N_SLICES)}
     f_values, p_values, amplitudes = slices.calculate_slice_group_structure(
         maps=maps,
         mask=_mask(),
@@ -192,7 +144,7 @@ def test_slice_group_structure_input_errors():
     """Mismatched maps, mask, and groups raise errors."""
     rng = np.random.default_rng(4)
     maps = _maps_from_profiles(np.zeros((N_SLICES, 2)), rng)
-    info = {"axis": 2, "groups": slices.group_slice_times(SLICE_TIMES), "shifts": None}
+    info = {"axis": 2, "groups": slices.group_slice_times(SLICE_TIMES)}
     with pytest.raises(ValueError, match="Number of voxels in maps"):
         slices.calculate_slice_group_structure(maps=maps[1:], mask=_mask(), slice_info=info)
 
@@ -222,7 +174,7 @@ def test_generate_metrics_slice_group(testdata1):  # noqa: F811
     with pytest.raises(ValueError, match="slice_info must be provided"):
         collect.generate_metrics(**kwargs)
 
-    info = {"axis": 2, "groups": np.arange(n_slices) % max(n_slices // 2, 1), "shifts": None}
+    info = {"axis": 2, "groups": np.arange(n_slices) % max(n_slices // 2, 1)}
     component_table, _ = collect.generate_metrics(**kwargs, slice_info=info)
     assert isinstance(component_table, pd.DataFrame)
     for col in ("slice_group_F", "slice_group_p", "slice_group_amp"):

@@ -286,19 +286,6 @@ def _get_parser():
         default=None,
     )
     decomposition_args.add_argument(
-        "--slice-time-reference",
-        dest="slice_time_reference",
-        metavar="FLOAT",
-        type=float,
-        help=(
-            "If slice-timing correction was applied to the data, the time in seconds to which "
-            "slices were shifted (fMRIPrep writes it as StartTime in the preprocessed BOLD "
-            "sidecar). Used to remove the expected effect of slice-timing correction from the "
-            "slice-group metrics."
-        ),
-        default=None,
-    )
-    decomposition_args.add_argument(
         "--ica-method",
         "--ica_method",
         dest="ica_method",
@@ -486,7 +473,6 @@ def tedana_workflow(
     tree="tedana_orig",
     external_regressors=None,
     slice_timing=None,
-    slice_time_reference=None,
     ica_method=DEFAULT_ICA_METHOD,
     n_robust_runs=DEFAULT_N_ROBUST_RUNS,
     tedpca="aic",
@@ -582,10 +568,6 @@ def tedana_workflow(
         Path to the raw data's BIDS JSON sidecar, or slice acquisition times in seconds along the
         third axis. Required by decision trees that use the slice-group metrics.
         The data must be in the acquisition grid. Default is None.
-    slice_time_reference : :obj:`float` or None, optional
-        If slice-timing correction was applied, the time in seconds to which slices were shifted.
-        Used to remove the expected effect of slice-timing correction from the slice-group
-        metrics. Default is None.
     ica_method : {'fastica', 'robustica'}, optional
         The applied ICA method. fastica runs FastICA from sklearn
         once with the seed value. 'robustica' will run
@@ -813,8 +795,6 @@ def tedana_workflow(
         slice_info = metrics.slices.load_slice_info(
             slice_timing=slice_timing,
             n_slices_by_axis=ref_img.shape[:3],
-            tr=img_t_r,
-            slice_time_reference=slice_time_reference,
         )
     elif slice_metrics.intersection(selector.necessary_metrics):
         raise ValueError(

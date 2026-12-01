@@ -456,7 +456,6 @@ def generate_metrics(
             maps=metric_maps["map weight"],
             mask=mask_img,
             slice_info=slice_info,
-            mixing=mixing,
         )
 
     # External regressor-based metrics
