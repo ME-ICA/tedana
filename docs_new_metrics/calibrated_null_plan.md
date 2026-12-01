@@ -2570,3 +2570,87 @@ real-data shift checks:
    It is positive semidefinite by construction, its regularization is explicit,
    and the same model can drive the bootstrap draws, so the bias and the SE
    come from one noise model.
+
+### Low-rank-plus-diagonal model in the oracle check (2026-11-30): removes most of the shape error
+
+The second candidate above, built and run through the same oracle check
+(scratchpad scripts `factor_noise.py` and `oracle_check.py`, same seed, datasets
+and realizations as the sieve run; the exact, oracle and bootstrap-SE values of
+the two runs agree to the last digit).
+
+**Model.** Each voxel's noise over echoes and time is
+Cov(ε_e,t, ε_f,s) = δ_ef ψ_e ρ(φ_e)^|t−s| + B_ef ρ(φ_f)^|t−s|: independent
+per-echo noise (each echo with its own AR(1) coefficient) plus a shared part
+(B positive semidefinite of rank K, one AR(1) coefficient per voxel). It is fit
+to the residuals' symmetrized sample echo cross-covariances at lags 0–5. Their
+expectations are linear in the noise autocovariances through the projection on
+the mixing matrix, so the fit accounts for the projection exactly. Fitting:
+
+1. On a grid of AR coefficients (−0.5 to 0.95 in steps of 0.05), an
+   unconstrained least-squares fit is separable (each diagonal entry a
+   two-column fit, each off-diagonal entry a one-column fit); the best grid
+   point is chosen.
+2. At that point, B is made rank K and ψ non-negative by alternating
+   (principal-axis factoring).
+3. Each echo's idiosyncratic AR is then re-chosen given B, and step 2 repeated
+   (4 rounds). Without this, the per-echo AR is not identified when the diagonal
+   lies in the shared part's span, as it does under the V1 settings.
+
+The bias of each half then follows from the trace formula with the fitted
+covariance. Variants: rank 1 per voxel (fd1), rank 2 per voxel (fd2), and rank 1
+with the AR coefficients chosen once for all voxels (fd1, pooled; ψ and B still
+per voxel).
+
+**Unit checks.** Fit to the expected cross-covariances, the model recovers the
+oracle bias exactly in both settings (relative error 1.6e-15 in V1 and 1.4e-15
+with shared noise; pooled also exact; rank 2 within 5e-4). Both simulator
+settings are exactly representable by the model, so the shape error here is
+zero by construction (row 2 of the table).
+
+**Results.** Bootstrap-SE units, 8 datasets, 150 realizations each; means over
+datasets with the SE over datasets in parentheses. The sieve rows are from the
+section above (10 realizations each).
+
+| Difference | V1 settings | Shared T2* noise |
+|---|---|---|
+| oracle − population fd1 (model shape) | +0.000 (0.000) | −0.000 (0.000) |
+| oracle − fd1 (total = estimation) | +0.094 (0.008) | −0.037 (0.006) |
+| oracle − fd2 | +0.094 (0.011) | −0.045 (0.005) |
+| oracle − fd1, pooled | +0.038 (0.003) | −0.060 (0.003) |
+| oracle − per-voxel sieve (for comparison) | −0.06 (0.01) | −0.26 (0.01) |
+| oracle − pooled sieve (for comparison) | −0.02 (0.01) | −0.53 (0.05) |
+
+**Reading.**
+
+- **With shared noise, the gap falls from −0.26 to −0.04 SE.** That is the
+  setting that reproduced the real-data gap, and the improvement is what
+  removing the shape error predicted (−0.20 of −0.26).
+- **Under the V1 settings, the per-voxel fit errs the other way (+0.09 SE).**
+  All of it is estimation: with about 100 volumes per half, the per-echo and
+  shared AR coefficients are hard to tell apart when they are equal, and the
+  grid choice is noisy. A rank-2 fit does not help; it adds parameters without
+  fixing the identification.
+- **Pooling the AR coefficients is the best balance:** +0.04 (V1) and −0.06
+  (shared), against the sieve's best pair of −0.06 and −0.26. Unlike the pooled
+  sieve, it does not collapse when the shared amplitude varies over voxels,
+  because ψ and B stay per voxel; only the dynamics are pooled.
+- **The per-realization estimate costs little variance.** Its SD over
+  realizations is 0.50 (shared) to 0.58 (V1) of D's, but it moves with D, so
+  subtracting it widens the spread of D by only 1.5% relative to subtracting
+  the oracle.
+
+**Caveats.**
+
+- **The simulator is in the model's class.** Both settings are exactly
+  diagonal-plus-rank-1 with AR(1) parts, so these results bound only the
+  estimation error. Real residuals have longer memory and possibly more than
+  one shared factor; the real-data shift checks are the test that matters.
+- **The SE side is not addressed.** These are bias estimates only. The SE still
+  comes from the hybrid bootstrap; driving the bootstrap draws from the fitted
+  model, so that bias and SE come from one noise model, is the next step.
+- **Grid and lag choices are untested.** The lag cutoff (5) and the AR grid were
+  fixed, not tuned; the V1 estimation error may depend on them.
+
+**Next.** Port the pooled rank-1 variant into the calibration code as an
+alternative to the sieve's bias term, and run the real-data shift checks with
+it. If it holds there, build the bootstrap draws from the same fitted model.
