@@ -331,6 +331,7 @@ def _get_parser():
             "ICA is restarted with a new random seed if it fails to converge or "
             "if no BOLD components are found. "
             "Set to 0 to run ICA only once. "
+            "This is only effective when ica_method is set to fastica. "
             "Must be an integer greater than or equal to 0."
         ),
         default=DEFAULT_N_MAX_RESTART,
@@ -585,6 +586,7 @@ def tedana_workflow(
         ICA is restarted with a new random seed if it fails to converge or if no BOLD components
         are found.
         Set to 0 to run ICA only once.
+        This is only effective when 'ica_method' is set to 'fastica'.
         Default is 10.
     tedort : :obj:`bool`, optional
         Orthogonalize rejected components w.r.t. accepted ones prior to

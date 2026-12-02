@@ -32,6 +32,7 @@ def test_tedana_workflow_restarts_without_bold(tmp_path, monkeypatch, maxrestart
             self.n_components = n_components
             self.n_iter_ = 1
             self.random_state = random_state
+            self.kwargs = kwargs
 
         def fit(self, data):
             seeds.append(self.random_state)

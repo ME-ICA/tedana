@@ -22,6 +22,7 @@ def test_f_ica_uses_new_seed_for_every_restart(monkeypatch, maxrestart):
             self.n_components = n_components
             self.n_iter_ = max_iter
             self.random_state = random_state
+            self.kwargs = kwargs
 
         def fit(self, data):
             seeds.append(self.random_state)
