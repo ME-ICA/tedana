@@ -38,6 +38,7 @@ from tedana.config import (
 )
 from tedana.selection.component_selector import ComponentSelector
 from tedana.workflows.parser_utils import (
+    check_detrend_value,
     check_n_robust_runs_value,
     check_tedpca_value,
     is_valid_file,
@@ -335,6 +336,21 @@ def _get_parser():
         default=DEFAULT_N_MAX_RESTART,
     )
     decomposition_args.add_argument(
+        "--detrend",
+        dest="detrend",
+        metavar="ORDER",
+        type=check_detrend_value,
+        help=(
+            "Highest Legendre polynomial order to regress out of the optimally combined "
+            "data before PCA, keeping each voxel's mean. "
+            "'auto' uses 1 + floor(run duration in seconds / 150). "
+            "Component time series are then orthogonal to these trends, so the trends "
+            "are left in the denoised data rather than assigned to components. "
+            "Default is no detrending."
+        ),
+        default=None,
+    )
+    decomposition_args.add_argument(
         "--mix",
         dest="mixing_file",
         metavar="FILE",
@@ -466,6 +482,7 @@ def tedana_workflow(
     fixed_seed=DEFAULT_SEED,
     maxit=DEFAULT_N_MAX_ITER,
     maxrestart=DEFAULT_N_MAX_RESTART,
+    detrend=None,
     tedort=False,
     gscontrol=None,
     no_reports=False,
@@ -604,6 +621,11 @@ def tedana_workflow(
     low_mem : :obj:`bool`, optional
         Enables low-memory processing, including the use of IncrementalPCA.
         May increase workflow duration. Default is False.
+    detrend : :obj:`int`, "auto", or None, optional
+        Highest Legendre polynomial order to regress out of the optimally combined
+        data before PCA, keeping each voxel's mean.
+        "auto" uses ``1 + floor(run duration in seconds / 150)``.
+        Ignored when ``mixing_file`` is provided. Default is None (no detrending).
     debug : :obj:`bool`, optional
         Whether to run in debugging mode or not. Default is False.
     t2smap : :obj:`str`, optional
@@ -894,6 +916,7 @@ def tedana_workflow(
             kdaw=10.0,
             rdaw=1.0,
             low_mem=low_mem,
+            detrend_order=utils.get_detrend_order(detrend, n_vols, img_t_r),
         )
         if verbose:
             io_generator.save_file(data_reduced, "whitened img", mask=mask_clf)

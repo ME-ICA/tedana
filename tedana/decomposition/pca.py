@@ -62,6 +62,7 @@ def tedpca(
     kdaw=10.0,
     rdaw=1.0,
     low_mem=False,
+    detrend_order=0,
 ):
     r"""Use principal components analysis (PCA) to identify and remove thermal noise from data.
 
@@ -107,6 +108,9 @@ def tedpca(
         Whether to use incremental PCA (for low-memory systems) or not.
         This is only compatible with the "kundu" or "kundu-stabilize" algorithms.
         Default: False
+    detrend_order : :obj:`int`, optional
+        Highest Legendre polynomial order to regress out of the optimally combined
+        data before PCA, keeping each voxel's mean. 0 means no detrending. Default: 0
 
     Returns
     -------
@@ -213,6 +217,24 @@ def tedpca(
         f"Computing PCA of optimally combined multi-echo data with selection criteria: {algorithm}"
     )
     data = data_optcom[mask, :]
+
+    if detrend_order > 0:
+        # Remove slow trends from the PCA input only. Every PCA (and, later, ICA)
+        # component time series is built from the detrended voxel time series, so
+        # it is orthogonal to the Legendre basis. Fitting the components to the
+        # original (not detrended) echo or optimally combined data therefore gives
+        # the same coefficients as fitting them to detrended data, and the trends
+        # stay in the denoised output instead of being assigned to components.
+        LGR.info(
+            f"Removing Legendre polynomials up to order {detrend_order} from the "
+            "optimally combined data before PCA"
+        )
+        RepLGR.info(
+            f"Before PCA, Legendre polynomials up to order {detrend_order} were regressed "
+            "out of the optimally combined data, retaining each voxel's mean, so that "
+            "slow trends were excluded from the component time series."
+        )
+        data, _ = utils.detrend_legendre(data, detrend_order)
 
     # Do not z-score the data if using MAPCA
     if algorithm not in ["mdl", "aic", "kic"]:
