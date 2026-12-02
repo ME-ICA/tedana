@@ -346,6 +346,7 @@ def _get_parser():
             "'auto' uses 1 + floor(run duration in seconds / 150). "
             "Component time series are then orthogonal to these trends, so the trends "
             "are left in the denoised data rather than assigned to components. "
+            "Ignored if --mix is provided. "
             "Default is no detrending."
         ),
         default=None,
@@ -819,6 +820,9 @@ def tedana_workflow(
                 mixing_file,
                 op.join(io_generator.out_dir, f"user_provided_{op.basename(mixing_file)}"),
             )
+
+        if detrend:
+            LGR.warning("Ignoring '--detrend' because a mixing matrix was provided with '--mix'.")
     elif mixing_file is not None:
         raise OSError("Argument '--mix' must be an existing file.")
 
