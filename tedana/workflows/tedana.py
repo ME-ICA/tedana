@@ -808,6 +808,8 @@ def tedana_workflow(
         methods=masktype,
         adaptive_mask=user_adaptive_mask,
     )
+    masksum_denoise = utils.remove_constant_voxels(data_cat, masksum_denoise)
+    mask_denoise = masksum_denoise.astype(bool)
     LGR.debug(f"Retaining {mask_denoise.sum()}/{n_samp} samples for denoising")
     io_generator.save_file(masksum_denoise, "adaptive mask img")
 

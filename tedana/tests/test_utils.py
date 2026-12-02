@@ -1051,6 +1051,37 @@ def test_make_adaptive_mask_user_adaptive_mask():
         utils.make_adaptive_mask(data, adaptive_mask=user_adaptive_mask + n_echos)
 
 
+def test_remove_constant_voxels(caplog):
+    """Only voxels with no variance in any of the combined echoes should be removed."""
+    rng = np.random.default_rng(0)
+    data = rng.uniform(100, 200, size=(7, 4, 10))
+    adaptive_mask = np.array([4, 4, 4, 3, 1, 1, 0])
+    data[1, :, :] = np.array([400, 300, 200, 100])[:, None]  # constant in every echo
+    data[2, :3, :] = 100  # the last good echo varies
+    data[3, :3, :] = 100  # only the bad echo varies
+    data[4, :2, :] = 100  # the first two echoes are combined, and both are constant
+    data[5, 0, :] = 100  # the second echo varies
+    data[6, :, :] = 100  # already outside of the mask
+
+    original = adaptive_mask.copy()
+    out = utils.remove_constant_voxels(data, adaptive_mask)
+
+    np.testing.assert_array_equal(out, [4, 0, 4, 0, 0, 1, 0])
+    np.testing.assert_array_equal(adaptive_mask, original)
+    assert "3 voxels have signal that does not change over time" in caplog.text
+
+
+def test_remove_constant_voxels_none(caplog):
+    """The adaptive mask should not change if there are no constant voxels."""
+    data = np.random.default_rng(0).uniform(100, 200, size=(5, 3, 10))
+    adaptive_mask = np.array([3, 3, 2, 1, 0])
+
+    out = utils.remove_constant_voxels(data, adaptive_mask)
+
+    np.testing.assert_array_equal(out, adaptive_mask)
+    assert "does not change over time" not in caplog.text
+
+
 def test_is_adaptive_mask():
     """Only integer-valued masks with values above 1 should be detected as adaptive masks."""
     assert utils._is_adaptive_mask(np.array([0, 1, 2, 3]))

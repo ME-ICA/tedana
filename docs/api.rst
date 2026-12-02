@@ -310,6 +310,7 @@ API
    dice
    get_spectrum
    make_adaptive_mask
+   remove_constant_voxels
    threshold_map
    unmask
    load_mask

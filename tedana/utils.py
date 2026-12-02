@@ -337,6 +337,47 @@ def make_adaptive_mask(
     return modified_mask, adaptive_mask
 
 
+def remove_constant_voxels(data, adaptive_mask):
+    """Remove voxels with signal that does not change over time from an adaptive mask.
+
+    Parameters
+    ----------
+    data : (Mb x E x T) array_like
+        Multi-echo data array, where `Mb` is samples in base mask, `E` is echos, and `T` is time.
+    adaptive_mask : (Mb,) array_like
+        Array indicating the number of echoes with good signal in each voxel.
+
+    Returns
+    -------
+    adaptive_mask : (Mb,) :obj:`numpy.ndarray`
+        Copy of the adaptive mask, with constant voxels set to 0.
+
+    Notes
+    -----
+    A voxel is only removed if all of the echoes that would be optimally combined are constant.
+    The combined time series of such a voxel has no variance, so it cannot be z-scored,
+    and the resulting NaNs would spread to the metrics of every component.
+    """
+    adaptive_mask = np.array(adaptive_mask)
+
+    is_constant = adaptive_mask > 0
+    for i_echo in range(data.shape[1]):
+        # Voxels with one good echo are combined using the first two echoes
+        is_used = np.maximum(adaptive_mask, 2) > i_echo
+        is_flat = np.all(data[:, i_echo, :] == data[:, i_echo, :1], axis=-1)
+        is_constant &= is_flat | ~is_used
+
+    n_constant = np.sum(is_constant)
+    if n_constant > 0:
+        LGR.warning(
+            f"{n_constant} voxels have signal that does not change over time. "
+            "Removing voxels from mask."
+        )
+        adaptive_mask[is_constant] = 0
+
+    return adaptive_mask
+
+
 def unmask(data, mask):
     """
     Unmasks `data` using non-zero entries of `mask`.
