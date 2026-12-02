@@ -551,13 +551,8 @@ def test_integration_reclassify_insufficient_args(skip_integration):
     if skip_integration:
         pytest.skip("Skipping reclassify insufficient args")
 
-    guarantee_reclassify_data()
-
-    test_data_path, osf_id = data_for_testing_info("three-echo")
-    download_test_data(osf_id, test_data_path)
-    out_dir = os.path.abspath(
-        os.path.join(test_data_path, "../../outputs/reclassify/insufficient")
-    )
+    test_data_path = guarantee_reclassify_data()
+    out_dir = os.path.abspath(os.path.join(test_data_path, "../outputs/reclassify/insufficient"))
 
     args = ["ica_reclassify", reclassify_raw_registry(), "--out-dir", out_dir]
 
