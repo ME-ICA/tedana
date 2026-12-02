@@ -4,7 +4,6 @@ import logging
 
 import numpy as np
 
-from tedana import utils
 from tedana.metrics import collect
 from tedana.selection.selection_utils import clean_dataframe, getelbow, getelbow_cons
 from tedana.stats import getfbounds
@@ -13,6 +12,25 @@ LGR = logging.getLogger("GENERAL")
 RepLGR = logging.getLogger("REPORT")
 
 F_MAX = 500
+
+
+def _get_midrange_elbow(values, fmin, fmid):
+    """Find the elbow of the metric values that fall between two F-statistic thresholds.
+
+    Parameters
+    ----------
+    values : :obj:`pandas.Series`
+        Metric values (kappa or rho), in any order.
+    fmin, fmid : :obj:`float`
+        Lower and upper limits. Values equal to a limit are not used.
+
+    Returns
+    -------
+    :obj:`float`
+        Metric value at the elbow.
+    """
+    is_midrange = (values > fmin) & (values < fmid)
+    return getelbow(values[is_midrange].to_numpy(), return_val=True)
 
 
 def kundu_tedpca(
@@ -68,27 +86,21 @@ def kundu_tedpca(
     n_independent_echos = n_independent_echos or n_echos
     fmin, fmid, fmax = getfbounds(n_independent_echos)
 
+    # A weight of -1 bases the threshold on the elbow of the values between fmin and fmid.
+    # A kappa weight of -1 does this for both kappa and rho, and turns on stabilization.
     if int(kdaw) == -1:
-        lim_idx = (
-            utils.andb([component_table["kappa"] < fmid, component_table["kappa"] > fmin]) == 2
-        )
-        kappa_lim = component_table.loc[lim_idx, "kappa"].values
-        kappa_thr = kappa_lim[getelbow(kappa_lim)]
-
-        lim_idx = utils.andb([component_table["rho"] < fmid, component_table["rho"] > fmin]) == 2
-        rho_lim = component_table.loc[lim_idx, "rho"].values
-        rho_thr = rho_lim[getelbow(rho_lim)]
+        kappa_thr = _get_midrange_elbow(component_table["kappa"], fmin, fmid)
         stabilize = True
         LGR.info("kdaw set to -1. Switching TEDPCA algorithm to kundu-stabilize")
-    elif int(rdaw) == -1:
-        lim_idx = utils.andb([component_table["rho"] < fmid, component_table["rho"] > fmin]) == 2
-        rho_lim = component_table.loc[lim_idx, "rho"].values
-        rho_thr = rho_lim[getelbow(rho_lim)]
     else:
         kappa_thr = np.average(
             sorted([fmin, (getelbow(component_table["kappa"], return_val=True) / 2), fmid]),
             weights=[kdaw, 1, 1],
         )
+
+    if int(kdaw) == -1 or int(rdaw) == -1:
+        rho_thr = _get_midrange_elbow(component_table["rho"], fmin, fmid)
+    else:
         rho_thr = np.average(
             sorted([fmin, (getelbow_cons(component_table["rho"], return_val=True) / 2), fmid]),
             weights=[rdaw, 1, 1],
