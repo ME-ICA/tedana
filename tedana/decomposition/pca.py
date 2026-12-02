@@ -219,12 +219,7 @@ def tedpca(
     data = data_optcom[mask, :]
 
     if detrend_order > 0:
-        # Remove slow trends from the PCA input only. Every PCA (and, later, ICA)
-        # component time series is built from the detrended voxel time series, so
-        # it is orthogonal to the Legendre basis. Fitting the components to the
-        # original (not detrended) echo or optimally combined data therefore gives
-        # the same coefficients as fitting them to detrended data, and the trends
-        # stay in the denoised output instead of being assigned to components.
+        # Detrend only the PCA input, so trends stay in the denoised data
         LGR.info(
             f"Removing Legendre polynomials up to order {detrend_order} from the "
             "optimally combined data before PCA"
