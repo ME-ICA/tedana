@@ -224,7 +224,9 @@ def calculate_slice_group_structure(
     The F-test treats slices as independent. With periodic multiband groups the F-statistic is a
     ratio of periodogram power at the multiband harmonics to the remaining power, so
     autocorrelation along the slice axis does not inflate it.
-    On null maps (phase-randomized time courses) the p-values are calibrated.
+    On null maps (phase-randomized time courses) the p-values were calibrated in most runs, but
+    not in a high-motion run, where 31% of null maps had p < 0.001. The p-value should therefore
+    be combined with a threshold on the amplitude.
 
     Slice-timing correction is not modeled. On one multiband dataset, a term that removed the
     profile expected from slice-timing correction only moved components that still showed

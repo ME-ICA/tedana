@@ -1,6 +1,6 @@
 {
     "tree_id": "demo_slice_group",
-    "info": "Demonstration of the minimal decision tree with an added rejection criterion for slice-acquisition structure (slice_group_p and slice_group_amp). Requires slice timing information. The threshold was calibrated on one multiband dataset and has not been validated on others.",
+    "info": "Demonstration of the minimal decision tree with an added rejection criterion for slice-acquisition structure (slice_group_p and slice_group_amp). Requires slice timing information. The thresholds were set on one multiband dataset (MB3) and checked on a second (MB6).",
     "report": "The minimal decision tree \\citep{tedana_decision_trees} is a simplified version of the MEICA decision tree \\citep{kundu2013integrated,dupre2021te} without many criteria that do not rely on kappa and rho thresholds. Components with slice-acquisition structure in their maps were also rejected. ",
     "necessary_metrics": [
         "kappa",

@@ -204,7 +204,10 @@ On 56 multiband runs of one dataset, the node rejected 31 of 1776 components tha
 tree accepted (0.6% of variance per run).
 One of these 31 fit the task design, but its speckled map and its time course of steps and drifts
 indicate motion.
-This is a "demo" tree because the thresholds have not been validated on other acquisitions.
+On 11 runs from a second dataset with a different multiband factor, the node rejected 12 of 500
+components that the minimal tree accepted (2.1% of variance per run).
+Eight of these 12 came from the run with the most motion, and all 12 looked like noise.
+This is a "demo" tree because the thresholds have only been checked on these two datasets.
 
 
 **********
