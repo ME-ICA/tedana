@@ -92,6 +92,8 @@ def test_make_adaptive_mask(caplog):
     # Dropout: bad bad bad (0)
     # Decay: good good good (3)
     data[idx + 5, :, :] = np.array([1, 0.9, -1])[:, None]
+    # Add a small fluctuation, because constant echoes are always bad
+    data[idx : idx + 6, :, ::2] += 0.01
 
     # Simulating 5 echo data to test the n_independent_echos parameter
     data5 = np.concatenate(
@@ -139,10 +141,10 @@ def test_make_adaptive_mask(caplog):
     assert adaptive_mask[idx + 3] == 1
     assert adaptive_mask[idx + 4] == 3
     assert adaptive_mask[idx + 5] == 2
-    assert mask.sum() == 60985  # This method can't flag first echo as bad
+    assert mask.sum() == 60946  # Only constant or non-positive values make the first echo bad
     vals, counts = np.unique(adaptive_mask, return_counts=True)
     assert np.allclose(vals, np.array([0, 1, 2, 3]))
-    assert np.allclose(counts, np.array([969, 4366, 5974, 50645]))
+    assert np.allclose(counts, np.array([1008, 4336, 5970, 50640]))
 
     # Dropout and decay methods combined
     mask, adaptive_mask = utils.make_adaptive_mask(
@@ -199,10 +201,10 @@ def test_make_adaptive_mask(caplog):
     assert adaptive_mask[idx + 3] == 3
     assert adaptive_mask[idx + 4] == 3
     assert adaptive_mask[idx + 5] == 2
-    assert mask.sum() == 60985
+    assert mask.sum() == 60946
     vals, counts = np.unique(adaptive_mask, return_counts=True)
     assert np.allclose(vals, np.array([0, 1, 2, 3]))
-    assert np.allclose(counts, np.array([969, 1412, 1196, 58377]))
+    assert np.allclose(counts, np.array([1008, 1390, 1189, 58367]))
     assert "No methods provided for adaptive mask generation." in caplog.text
 
     # testing n_independent_echos
@@ -223,13 +225,13 @@ def test_make_adaptive_mask(caplog):
     assert adaptive_mask[idx + 3] == 1
     assert adaptive_mask[idx + 4] == 5
     assert adaptive_mask[idx + 5] == 2
-    assert mask.sum() == 60985  # This method can't flag first echo as bad
+    assert mask.sum() == 60946  # Only constant or non-positive values make the first echo bad
     vals, counts = np.unique(adaptive_mask, return_counts=True)
     assert np.allclose(vals, np.array([0, 1, 2, 5]))
-    assert np.allclose(counts, np.array([969, 4366, 5974, 50645]))
-    # 4366 + 5973 = 10399 (i.e. voxels with 1 or 2 good echoes are flagged here)
+    assert np.allclose(counts, np.array([1008, 4336, 5970, 50640]))
+    # 4336 + 5970 = 10306 (i.e. voxels with 1 or 2 good echoes are flagged here)
     assert (
-        "10340 voxels (17.0%) have fewer than 3.0 good voxels. "
+        "10306 voxels (16.9%) have fewer than 3.0 good voxels. "
         "These voxels will be used in all analyses, "
         "but might not include 3 independent echo measurements."
     ) in caplog.text
@@ -242,7 +244,7 @@ def test_make_adaptive_mask(caplog):
     )
 
     assert (
-        "10340 voxels (17.0%) have fewer than 3.0 good voxels. "
+        "10306 voxels (16.9%) have fewer than 3.0 good voxels. "
         "The degrees of freedom for fits across echoes will remain 4 even if "
         "there might be fewer independent echo measurements."
     ) in caplog.text
@@ -1051,35 +1053,20 @@ def test_make_adaptive_mask_user_adaptive_mask():
         utils.make_adaptive_mask(data, adaptive_mask=user_adaptive_mask + n_echos)
 
 
-def test_remove_constant_voxels(caplog):
-    """Only voxels with no variance in any of the combined echoes should be removed."""
-    rng = np.random.default_rng(0)
-    data = rng.uniform(100, 200, size=(7, 4, 10))
-    adaptive_mask = np.array([4, 4, 4, 3, 1, 1, 0])
-    data[1, :, :] = np.array([400, 300, 200, 100])[:, None]  # constant in every echo
-    data[2, :3, :] = 100  # the last good echo varies
-    data[3, :3, :] = 100  # only the bad echo varies
-    data[4, :2, :] = 100  # the first two echoes are combined, and both are constant
-    data[5, 0, :] = 100  # the second echo varies
-    data[6, :, :] = 100  # already outside of the mask
+def test_make_adaptive_mask_constant_echoes():
+    """Echoes that do not change over time should be considered bad."""
+    data = np.random.default_rng(0).uniform(100, 200, size=(4, 4, 10))
+    data[1, :, :] = np.array([400, 300, 200, 100])[:, None]  # every echo is constant
+    data[2, 3, :] = 100  # only the last echo is constant
+    data[3, 0, :] = 100  # only the first echo is constant
 
-    original = adaptive_mask.copy()
-    out = utils.remove_constant_voxels(data, adaptive_mask)
+    mask, adaptive_mask = utils.make_adaptive_mask(data, methods=["none"])
+    np.testing.assert_array_equal(adaptive_mask, [4, 0, 3, 0])
+    np.testing.assert_array_equal(mask, [True, False, True, False])
 
-    np.testing.assert_array_equal(out, [4, 0, 4, 0, 0, 1, 0])
-    np.testing.assert_array_equal(adaptive_mask, original)
-    assert "3 voxels have signal that does not change over time" in caplog.text
-
-
-def test_remove_constant_voxels_none(caplog):
-    """The adaptive mask should not change if there are no constant voxels."""
-    data = np.random.default_rng(0).uniform(100, 200, size=(5, 3, 10))
-    adaptive_mask = np.array([3, 3, 2, 1, 0])
-
-    out = utils.remove_constant_voxels(data, adaptive_mask)
-
-    np.testing.assert_array_equal(out, adaptive_mask)
-    assert "does not change over time" not in caplog.text
+    # A single volume cannot change over time, so it should not be flagged
+    _, adaptive_mask = utils.make_adaptive_mask(data[..., :1], methods=["none"])
+    np.testing.assert_array_equal(adaptive_mask, [4, 4, 4, 4])
 
 
 def test_is_adaptive_mask():

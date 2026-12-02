@@ -121,7 +121,7 @@ def make_adaptive_mask(
         If provided, it is used in place of the ``methods``, so that the
         adaptive mask is not eroded further by re-running the
         data-dependent methods on it.
-        It is only reduced where the data are NaN, zero, or negative,
+        It is only reduced where the data are NaN, zero, negative, or constant over time,
         as with every adaptive mask.
         Default is None.
 
@@ -135,7 +135,10 @@ def make_adaptive_mask(
 
     Notes
     -----
-    The adaptive mask can flag "bad" echoes via two methods: dropout and decay.
+    Echoes with NaN, zero, or negative values, or with values that do not change over time,
+    are always considered "bad".
+
+    The adaptive mask can also flag "bad" echoes via two methods: dropout and decay.
     Either or both methods are applied to the mean magnitude across time for each voxel and echo.
 
     Dropout
@@ -183,7 +186,7 @@ def make_adaptive_mask(
     The element-wise minimum value between any selected methods is used to construct the adaptive
     mask.
     """
-    n_samples, n_echos, _ = data.shape
+    n_samples, n_echos, n_vols = data.shape
 
     if adaptive_mask is not None:
         adaptive_mask = np.asarray(adaptive_mask)
@@ -206,7 +209,7 @@ def make_adaptive_mask(
     elif (methods is None) or (len(methods) == 1 and methods[0].lower() == "none"):
         LGR.warning(
             "No methods provided for adaptive mask generation. "
-            "Only removing voxels with negative or NaN values"
+            "Only removing voxels with negative, NaN, or constant values"
         )
         RepLGR.info(
             "An adaptive mask was then generated that retained echoes with negative or NaN values."
@@ -222,7 +225,12 @@ def make_adaptive_mask(
 
     # Generate a base adaptive mask that flags any NaN, zero, or negative values
     bad_data_vals = np.isnan(data) + (data <= 0)
-    good_vox_echoes = 1 - np.any(bad_data_vals, axis=-1).astype(int)
+    bad_vox_echoes = np.any(bad_data_vals, axis=-1)
+    if n_vols > 1:
+        # Also flag constant time series, which would produce NaNs when z-scored
+        bad_vox_echoes |= np.all(data == data[..., :1], axis=-1)
+
+    good_vox_echoes = 1 - bad_vox_echoes.astype(int)
     base_adaptive_mask = np.zeros(n_samples, dtype=int)
     for echo_idx in range(n_echos):
         # For voxels that were in the mask for the immediately previous echo
@@ -335,47 +343,6 @@ def make_adaptive_mask(
     modified_mask = adaptive_mask.astype(bool)
 
     return modified_mask, adaptive_mask
-
-
-def remove_constant_voxels(data, adaptive_mask):
-    """Remove voxels with signal that does not change over time from an adaptive mask.
-
-    Parameters
-    ----------
-    data : (Mb x E x T) array_like
-        Multi-echo data array, where `Mb` is samples in base mask, `E` is echos, and `T` is time.
-    adaptive_mask : (Mb,) array_like
-        Array indicating the number of echoes with good signal in each voxel.
-
-    Returns
-    -------
-    adaptive_mask : (Mb,) :obj:`numpy.ndarray`
-        Copy of the adaptive mask, with constant voxels set to 0.
-
-    Notes
-    -----
-    A voxel is only removed if all of the echoes that would be optimally combined are constant.
-    The combined time series of such a voxel has no variance, so it cannot be z-scored,
-    and the resulting NaNs would spread to the metrics of every component.
-    """
-    adaptive_mask = np.array(adaptive_mask)
-
-    is_constant = adaptive_mask > 0
-    for i_echo in range(data.shape[1]):
-        # Voxels with one good echo are combined using the first two echoes
-        is_used = np.maximum(adaptive_mask, 2) > i_echo
-        is_flat = np.all(data[:, i_echo, :] == data[:, i_echo, :1], axis=-1)
-        is_constant &= is_flat | ~is_used
-
-    n_constant = np.sum(is_constant)
-    if n_constant > 0:
-        LGR.warning(
-            f"{n_constant} voxels have signal that does not change over time. "
-            "Removing voxels from mask."
-        )
-        adaptive_mask[is_constant] = 0
-
-    return adaptive_mask
 
 
 def unmask(data, mask):
