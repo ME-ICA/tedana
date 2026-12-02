@@ -60,3 +60,24 @@ def test_kundu_tedpca_elbow_weights(kdaw, rdaw):
 
     # Only a kappa weight of -1 turns on stabilization
     assert out_table["rationale"].str.contains("P006").any() == (kdaw == -1)
+
+
+def test_kundu_tedpca_stabilize_cumulative_variance():
+    """Only components past 95% cumulative variance should get P005."""
+    component_table = _make_component_table()
+    past_cutoff = np.cumsum(component_table["normalized variance explained"].values) >= 95
+
+    component_table, _ = kundu_tedpca(component_table, n_echos=4, stabilize=True)
+
+    has_p005 = component_table["rationale"].str.contains("P005").values
+    np.testing.assert_array_equal(has_p005, past_cutoff)
+    accepted = (component_table["classification"] == "accepted").values
+    np.testing.assert_array_equal(accepted, ~past_cutoff)
+
+
+def test_kundu_tedpca_no_stabilize():
+    """The cumulative variance criterion should not be used without stabilize."""
+    component_table, _ = kundu_tedpca(_make_component_table(), n_echos=4, stabilize=False)
+
+    assert not component_table["rationale"].str.contains("P005").any()
+    assert (component_table["classification"] == "accepted").any()

@@ -92,7 +92,7 @@ but ICA and the fit maps require at least three good echoes.
     This means that re-running ``tedana`` with a previous run's adaptive mask
     will not erode the mask further.
     Voxels are only removed from a provided adaptive mask where the data are
-    zero, negative, or NaN.
+    zero, negative, NaN, or constant over time.
 
 In this eight-echo dataset,
 we can see that the adaptive mask flags later echoes as "bad" in areas we expect
