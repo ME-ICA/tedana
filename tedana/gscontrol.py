@@ -102,7 +102,7 @@ def gscontrol_raw(
 
     # Detrend the data using the Legendre basis functions
     betas = np.linalg.lstsq(legendre_arr, data_optcom_masked.T, rcond=None)[0]
-    optcom_detr = data_optcom_masked - np.dot(betas.T, legendre_arr.T)[0]
+    optcom_detr = data_optcom_masked - np.dot(betas.T, legendre_arr.T)
 
     # The spatial global signal is the minimum of the detrended data
     gs_spatial = (optcom_detr).min(axis=1)
