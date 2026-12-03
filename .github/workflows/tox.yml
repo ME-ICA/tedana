@@ -27,6 +27,8 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
+      # Let the other jobs finish if a new release on PyPI breaks the pypi job.
+      fail-fast: false
       matrix:
         os: ['ubuntu-latest']
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
