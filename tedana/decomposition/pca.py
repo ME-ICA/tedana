@@ -159,9 +159,9 @@ def tedpca(
 
     Generated Files
     ---------------
-    ===========================    =============================================
+    =============================  =============================================
     Default Filename               Content
-    ===========================    =============================================
+    =============================  =============================================
     desc-PCA_metrics.tsv           PCA component table
     desc-PCA_metrics.json          Metadata sidecar file describing the
                                    component table
@@ -169,7 +169,9 @@ def tedpca(
     desc-PCA_components.nii.gz     Component weight maps
     desc-PCA_decomposition.json    Metadata sidecar file describing the PCA
                                    decomposition
-    ===========================    =============================================
+    desc-confounds_timeseries.tsv  Legendre polynomials are added to this file
+                                   if ``detrend_order`` is greater than 0
+    =============================  =============================================
 
     References
     ----------
@@ -229,7 +231,14 @@ def tedpca(
             "out of the optimally combined data, retaining each voxel's mean, so that "
             "slow trends were excluded from the component time series."
         )
-        data, _ = utils.detrend_legendre(data, detrend_order)
+        data, basis = utils.detrend_legendre(data, detrend_order)
+
+        # Save the regressors, except for the constant, for use in later models
+        detrend_df = pd.DataFrame(
+            data=basis[:, 1:],
+            columns=[f"legendre_{i:02d}" for i in range(1, detrend_order + 1)],
+        )
+        io_generator.add_df_to_file(detrend_df, "confounds tsv")
 
     # Do not z-score the data if using MAPCA
     if algorithm not in ["mdl", "aic", "kic"]:

@@ -348,6 +348,7 @@ def _get_parser():
             "'auto' uses 1 + floor(run duration in seconds / 150). "
             "Component time series are then orthogonal to these trends, so the trends "
             "are left in the denoised data rather than assigned to components. "
+            "The polynomials are saved to the confounds file for use in later analyses. "
             "Ignored if --mix is provided. "
             "Default is no detrending."
         ),
