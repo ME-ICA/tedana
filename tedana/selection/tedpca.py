@@ -118,7 +118,8 @@ def kundu_tedpca(
     component_table.loc[is_fmax2, "rationale"] += "P004;"
 
     if stabilize:
-        temp7 = varex_norm_cum >= 0.95
+        # Normalized variance explained is in percent (0-100)
+        temp7 = varex_norm_cum >= 95
         component_table.loc[temp7, "classification"] = "rejected"
         component_table.loc[temp7, "rationale"] += "P005;"
         under_fmin1 = component_table["kappa"] <= fmin
