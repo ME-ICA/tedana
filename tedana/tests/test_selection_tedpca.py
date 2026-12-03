@@ -24,6 +24,14 @@ def _make_component_table(n_components=100):
     )
 
 
+def _make_high_kappa_rho_table(n_components=100):
+    """Create a PCA component table in which only the variance-based criteria matter."""
+    component_table = _make_component_table(n_components)
+    component_table["kappa"] = np.linspace(200, 50, n_components)
+    component_table["rho"] = np.linspace(150, 40, n_components)
+    return component_table
+
+
 def test_get_midrange_elbow_ignores_order():
     """The elbow should not depend on the order of the components."""
     # The elbow of these values is 13, and 5 and 40 are outside the limits
@@ -64,7 +72,7 @@ def test_kundu_tedpca_elbow_weights(kdaw, rdaw):
 
 def test_kundu_tedpca_stabilize_cumulative_variance():
     """Only components past 95% cumulative variance should get P005."""
-    component_table = _make_component_table()
+    component_table = _make_high_kappa_rho_table()
     past_cutoff = np.cumsum(component_table["normalized variance explained"].values) >= 95
 
     component_table, _ = kundu_tedpca(component_table, n_echos=4, stabilize=True)
@@ -77,7 +85,7 @@ def test_kundu_tedpca_stabilize_cumulative_variance():
 
 def test_kundu_tedpca_no_stabilize():
     """The cumulative variance criterion should not be used without stabilize."""
-    component_table, _ = kundu_tedpca(_make_component_table(), n_echos=4, stabilize=False)
+    component_table, _ = kundu_tedpca(_make_high_kappa_rho_table(), n_echos=4, stabilize=False)
 
     assert not component_table["rationale"].str.contains("P005").any()
     assert (component_table["classification"] == "accepted").any()
