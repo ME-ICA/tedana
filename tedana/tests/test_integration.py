@@ -283,9 +283,12 @@ def test_integration_four_echo(skip_integration):
         verbose=True,
     )
 
+    # Manual tags should be added to the tags from the original run
+    original_table = pd.read_table(op.join(out_dir, "sub-01_desc-tedana_metrics.tsv"))
+    original_tags = set(original_table.loc[1]["classification_tags"].split(","))
     component_table = pd.read_table(op.join(out_dir_manual, "desc-tedana_metrics.tsv"))
     assert set(component_table.loc[1]["classification_tags"].split(",")) == {
-        "Likely BOLD",
+        *original_tags,
         "manual tag 1",
         "manual tag 2",
     }
