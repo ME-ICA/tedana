@@ -93,6 +93,7 @@ The TEDICA step may fail to converge if TEDPCA is either too strict
 When FastICA fails to converge, ``tedana`` tries again from the same random seed,
 but halves the size of each step after the first 50 iterations.
 This helps when FastICA keeps overshooting the solution.
+This second attempt is skipped if ``--maxit`` is 50 or less.
 If that also fails, ``tedana`` restarts with a new random seed, up to ``--maxrestart`` times.
 
 With updates to the ``tedana`` code, this issue is now rare, but it may happen

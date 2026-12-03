@@ -24,6 +24,9 @@ from tedana.config import (
 LGR = logging.getLogger("GENERAL")
 RepLGR = logging.getLogger("REPORT")
 
+# Number of standard FastICA iterations before damped_fastica halves the step size
+N_STANDARD_ITER = 50
+
 
 def tedica(
     data,
@@ -308,7 +311,14 @@ def _decorrelate(unmixing):
     return u @ vt
 
 
-def damped_fastica(data, whitening, seed, maxit, n_standard_iter=50, tol=1e-4):
+def damped_fastica(
+    data,
+    whitening,
+    seed,
+    maxit,
+    n_standard_iter=N_STANDARD_ITER,
+    tol=1e-4,
+):
     """Perform FastICA with smaller steps after the first iterations.
 
     Parameters
@@ -322,6 +332,7 @@ def damped_fastica(data, whitening, seed, maxit, n_standard_iter=50, tol=1e-4):
         The same seed gives the same initial matrix as `sklearn`'s FastICA.
     maxit : :obj:`int`
         Maximum number of iterations, including the standard ones.
+        The step size is only halved if this is greater than `n_standard_iter`.
     n_standard_iter : :obj:`int`, optional
         Number of standard iterations to perform before halving the step size. Default is 50.
     tol : :obj:`float`, optional
@@ -330,7 +341,7 @@ def damped_fastica(data, whitening, seed, maxit, n_standard_iter=50, tol=1e-4):
     Returns
     -------
     mixing : (T x C) :obj:`numpy.ndarray`
-        Mixing matrix.
+        Mixing matrix, scaled so that the sources have unit variance.
     n_iter : :obj:`int`
         Number of iterations performed.
     converged : :obj:`bool`
@@ -368,7 +379,7 @@ def damped_fastica(data, whitening, seed, maxit, n_standard_iter=50, tol=1e-4):
         if converged:
             break
 
-    mixing = linalg.pinv(unmixing @ whitening)
+    mixing = linalg.pinv(unmixing @ whitening) / np.sqrt(data.shape[0])
     return mixing, n_iter, converged
 
 
@@ -404,7 +415,7 @@ def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
     -----
     Uses `sklearn` implementation of FastICA for decomposition.
     If it fails to converge, :func:`damped_fastica` is tried with the same seed before restarting
-    with a new seed.
+    with a new seed, unless `maxit` is too low for the step size to be halved.
     """
     if fixed_seed == -1:
         fixed_seed = np.random.randint(low=1, high=1000)
@@ -425,33 +436,44 @@ def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
 
             ica.fit(data)
 
-            w = list(filter(lambda i: issubclass(i.category, UserWarning), w))
-            if len(w):
+            failed = False
+            for warning in w:
+                if issubclass(warning.category, ConvergenceWarning):
+                    failed = True
+                elif issubclass(warning.category, UserWarning):
+                    LGR.warning(f"FastICA warning: {warning.message}")
+
+            if failed:
                 LGR.warning(
                     f"ICA with random seed {fixed_seed} failed to converge after {ica.n_iter_} "
-                    "iterations. Trying again with smaller steps"
+                    "iterations"
                 )
-                mixing, n_iter, converged = damped_fastica(
-                    data,
-                    whitening=ica.whitening_,
-                    seed=fixed_seed,
-                    maxit=maxit,
-                )
-                if converged:
-                    LGR.info(
-                        f"ICA with random seed {fixed_seed} and smaller steps converged in "
-                        f"{n_iter} iterations"
+                if maxit > N_STANDARD_ITER:
+                    LGR.info(f"Trying random seed {fixed_seed} again with smaller steps")
+                    mixing, n_iter, converged = damped_fastica(
+                        data,
+                        whitening=ica.whitening_,
+                        seed=fixed_seed,
+                        maxit=maxit,
                     )
-                    RepLGR.info(
-                        "Standard FastICA did not converge, so the step size was halved after "
-                        "50 iterations."
-                    )
-                    break
+                    if converged:
+                        LGR.info(
+                            f"ICA with random seed {fixed_seed} and smaller steps converged "
+                            f"in {n_iter} iterations"
+                        )
+                        RepLGR.info(
+                            "Standard FastICA did not converge, so the step size was halved "
+                            f"after {N_STANDARD_ITER} iterations."
+                        )
+                        break
 
-                LGR.warning(
-                    f"ICA with random seed {fixed_seed} and smaller steps failed to converge "
-                    f"after {n_iter} iterations"
-                )
+                    LGR.warning(
+                        f"ICA with random seed {fixed_seed} and smaller steps failed to "
+                        f"converge after {n_iter} iterations"
+                    )
+                else:
+                    mixing = ica.mixing_
+
                 if i_attempt < maxrestart:
                     fixed_seed += 1
                     LGR.warning(f"Random seed updated to {fixed_seed}")

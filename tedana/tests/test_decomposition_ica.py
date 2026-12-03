@@ -1,5 +1,6 @@
 """Tests for tedana.decomposition.ica."""
 
+import logging
 import warnings
 
 import numpy as np
@@ -18,6 +19,13 @@ def _simulate(n_samples=5000, n_vols=40, n_sources=5):
     sources = rng.laplace(size=(n_samples, n_sources))
     mixing = rng.normal(size=(n_vols, n_sources))
     return sources @ mixing.T, mixing
+
+
+def _simulate_overshooting(n_samples=500, n_sources=10):
+    """Simulate weakly non-Gaussian data, for which standard FastICA keeps overshooting."""
+    rng = np.random.default_rng(0)
+    size = (n_samples, n_sources)
+    return rng.laplace(size=size) + 2 * rng.normal(size=size)
 
 
 def _matched_correlations(mixing1, mixing2):
@@ -62,12 +70,85 @@ def test_damped_fastica_matches_sklearn_before_damping():
 
     assert n_iter == 3
     assert not converged
-    np.testing.assert_allclose(
-        stats.zscore(mixing, axis=0),
-        stats.zscore(sklearn_ica.mixing_, axis=0),
-        rtol=1e-6,
-        atol=1e-8,
+    np.testing.assert_allclose(mixing, sklearn_ica.mixing_, rtol=1e-6, atol=1e-8)
+
+
+def test_f_ica_converges_with_smaller_steps(caplog):
+    """Halving the step size is what makes the fallback converge when standard FastICA fails."""
+    data = _simulate_overshooting()
+    with pytest.warns(ConvergenceWarning):
+        sklearn_ica = FastICA(n_components=10, random_state=42, max_iter=500).fit(data)
+
+    # Without smaller steps, the same algorithm fails too
+    kwargs = {"whitening": sklearn_ica.whitening_, "seed": 42, "maxit": 500}
+    _, _, converged = ica.damped_fastica(data, n_standard_iter=500, **kwargs)
+    assert not converged
+
+    expected, n_iter, converged = ica.damped_fastica(data, **kwargs)
+    assert converged
+    assert 50 < n_iter < 500
+
+    with caplog.at_level(logging.INFO, logger="GENERAL"):
+        mixing, seed = ica.f_ica(
+            data,
+            n_components=10,
+            fixed_seed=42,
+            maxit=500,
+            maxrestart=0,
+        )
+
+    assert seed == 42
+    assert f"smaller steps converged in {n_iter} iterations" in caplog.text
+    np.testing.assert_allclose(mixing, stats.zscore(expected, axis=0))
+
+
+@pytest.mark.parametrize(("maxit", "n_damped"), [(50, 0), (51, 1)])
+def test_f_ica_skips_fallback_with_few_iterations(monkeypatch, maxit, n_damped):
+    """The fallback is skipped if there are too few iterations to halve the step size."""
+    data = _simulate_overshooting()
+    calls = []
+
+    def nonconverging_damped_fastica(data, whitening, seed, maxit):
+        calls.append((data.shape, seed))
+        return np.linalg.pinv(whitening), maxit, False
+
+    monkeypatch.setattr(ica, "damped_fastica", nonconverging_damped_fastica)
+    mixing, _ = ica.f_ica(
+        data,
+        n_components=10,
+        fixed_seed=42,
+        maxit=maxit,
+        maxrestart=0,
     )
+
+    assert len(calls) == n_damped
+    if not n_damped:
+        with pytest.warns(ConvergenceWarning):
+            sklearn_ica = FastICA(n_components=10, random_state=42, max_iter=maxit).fit(data)
+
+        np.testing.assert_allclose(mixing, stats.zscore(sklearn_ica.mixing_, axis=0))
+
+
+def test_f_ica_ignores_other_warnings(monkeypatch, caplog):
+    """Warnings about something other than convergence are logged, but are not failures."""
+    data, _ = _simulate()
+
+    class WarningFastICA(FastICA):
+        """FastICA that warns about something other than convergence."""
+
+        def fit(self, data):
+            super().fit(data)
+            warnings.warn("Something else.", UserWarning, stacklevel=2)
+            return self
+
+    monkeypatch.setattr(ica, "FastICA", WarningFastICA)
+    monkeypatch.setattr(ica, "damped_fastica", None)
+    with caplog.at_level(logging.WARNING, logger="GENERAL"):
+        _, seed = ica.f_ica(data, n_components=5, fixed_seed=42, maxit=500, maxrestart=2)
+
+    assert seed == 42
+    assert "Something else." in caplog.text
+    assert "failed to converge" not in caplog.text
 
 
 def test_decorrelate_singular_matrix():
@@ -142,7 +223,7 @@ def test_f_ica_uses_new_seed_for_every_restart(monkeypatch, maxrestart):
         np.zeros((20, 10)),
         n_components=3,
         fixed_seed=42,
-        maxit=5,
+        maxit=500,
         maxrestart=maxrestart,
     )
 
