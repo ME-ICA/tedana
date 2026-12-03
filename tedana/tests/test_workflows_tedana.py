@@ -32,6 +32,7 @@ def test_tedana_workflow_restarts_without_bold(tmp_path, monkeypatch, maxrestart
             self.n_components = n_components
             self.n_iter_ = 1
             self.random_state = random_state
+            self.whitening_ = None
             self.kwargs = kwargs
 
         def fit(self, data):
@@ -41,7 +42,12 @@ def test_tedana_workflow_restarts_without_bold(tmp_path, monkeypatch, maxrestart
             if self.random_state in failing_seeds:
                 warnings.warn("FastICA did not converge.", ConvergenceWarning, stacklevel=2)
 
+    def nonconverging_damped_fastica(data, whitening, seed, maxit):
+        assert whitening is None
+        return np.random.default_rng(seed).normal(size=(data.shape[1], 5)), maxit, False
+
     monkeypatch.setattr(ica, "FastICA", FakeFastICA)
+    monkeypatch.setattr(ica, "damped_fastica", nonconverging_damped_fastica)
     monkeypatch.setattr(ComponentSelector, "n_likely_bold_comps_", 0)
 
     rng = np.random.default_rng(0)

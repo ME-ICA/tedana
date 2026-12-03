@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 from packaging.version import Version
 from robustica import RobustICA, abs_pearson_dist
-from scipy import stats
+from scipy import linalg, stats
 from sklearn import __version__ as sklearn_version
 from sklearn import manifold
 from sklearn.decomposition import FastICA
@@ -298,6 +298,80 @@ def r_ica(data, n_components, fixed_seed, n_robust_runs, max_it, n_threads=1):
     )
 
 
+def _decorrelate(unmixing):
+    """Return the orthogonal matrix closest to `unmixing`.
+
+    This uses SVD because averaging two unmixing matrices can produce a nearly singular matrix,
+    for which the eigendecomposition used by `sklearn` overflows.
+    """
+    u, _, vt = linalg.svd(unmixing)
+    return u @ vt
+
+
+def damped_fastica(data, whitening, seed, maxit, n_standard_iter=50, tol=1e-4):
+    """Perform FastICA with smaller steps after the first iterations.
+
+    Parameters
+    ----------
+    data : (S x T) :obj:`numpy.ndarray`
+        Data to decompose, where `S` is samples and `T` is time.
+    whitening : (C x T) :obj:`numpy.ndarray`
+        Whitening matrix from `sklearn`'s FastICA, where `C` is components.
+    seed : :obj:`int`
+        Random seed for the initial unmixing matrix.
+        The same seed gives the same initial matrix as `sklearn`'s FastICA.
+    maxit : :obj:`int`
+        Maximum number of iterations, including the standard ones.
+    n_standard_iter : :obj:`int`, optional
+        Number of standard iterations to perform before halving the step size. Default is 50.
+    tol : :obj:`float`, optional
+        Tolerance for convergence. Default is 1e-4, as in `sklearn`.
+
+    Returns
+    -------
+    mixing : (T x C) :obj:`numpy.ndarray`
+        Mixing matrix.
+    n_iter : :obj:`int`
+        Number of iterations performed.
+    converged : :obj:`bool`
+        Whether the decomposition converged.
+
+    Notes
+    -----
+    Standard FastICA can overshoot the solution, so that the components keep changing without
+    settling.
+    Here, each iteration after the first `n_standard_iter` only goes halfway,
+    by averaging the old and new unmixing matrices.
+    Convergence is still assessed with the full step, so the criterion is the same as in standard
+    FastICA.
+    """
+    n_components = whitening.shape[0]
+    whitened = whitening @ (data - data.mean(axis=0)).T * np.sqrt(data.shape[0])
+
+    rng = np.random.RandomState(seed)
+    unmixing = _decorrelate(rng.normal(size=(n_components, n_components)))
+    converged = False
+    for n_iter in range(1, maxit + 1):
+        g = np.tanh(unmixing @ whitened)
+        g_prime = 1 - np.mean(g**2, axis=1, keepdims=True)
+        new_unmixing = _decorrelate(g @ whitened.T / whitened.shape[1] - g_prime * unmixing)
+
+        # Cosine of the angle between each component's old and new unmixing weights
+        cosine = np.sum(new_unmixing * unmixing, axis=1, keepdims=True)
+        converged = np.max(np.abs(np.abs(cosine) - 1)) < tol
+        if converged or n_iter <= n_standard_iter:
+            unmixing = new_unmixing
+        else:
+            # The sign of a component is arbitrary, so match signs before averaging
+            unmixing = _decorrelate(unmixing + np.sign(cosine) * new_unmixing)
+
+        if converged:
+            break
+
+    mixing = linalg.pinv(unmixing @ whitening)
+    return mixing, n_iter, converged
+
+
 def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
     """Perform FastICA on `data` and returns mixing matrix.
 
@@ -328,7 +402,9 @@ def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
 
     Notes
     -----
-    Uses `sklearn` implementation of FastICA for decomposition
+    Uses `sklearn` implementation of FastICA for decomposition.
+    If it fails to converge, :func:`damped_fastica` is tried with the same seed before restarting
+    with a new seed.
     """
     if fixed_seed == -1:
         fixed_seed = np.random.randint(low=1, high=1000)
@@ -353,7 +429,28 @@ def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
             if len(w):
                 LGR.warning(
                     f"ICA with random seed {fixed_seed} failed to converge after {ica.n_iter_} "
-                    "iterations"
+                    "iterations. Trying again with smaller steps"
+                )
+                mixing, n_iter, converged = damped_fastica(
+                    data,
+                    whitening=ica.whitening_,
+                    seed=fixed_seed,
+                    maxit=maxit,
+                )
+                if converged:
+                    LGR.info(
+                        f"ICA with random seed {fixed_seed} and smaller steps converged in "
+                        f"{n_iter} iterations"
+                    )
+                    RepLGR.info(
+                        "Standard FastICA did not converge, so the step size was halved after "
+                        "50 iterations."
+                    )
+                    break
+
+                LGR.warning(
+                    f"ICA with random seed {fixed_seed} and smaller steps failed to converge "
+                    f"after {n_iter} iterations"
                 )
                 if i_attempt < maxrestart:
                     fixed_seed += 1
@@ -362,8 +459,8 @@ def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
                 LGR.info(
                     f"ICA with random seed {fixed_seed} converged in {ica.n_iter_} iterations"
                 )
+                mixing = ica.mixing_
                 break
 
-    mixing = ica.mixing_
     mixing = stats.zscore(mixing, axis=0)
     return mixing, fixed_seed

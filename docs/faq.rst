@@ -90,6 +90,11 @@ zero good echoes. Here is more information on the `creation and use of the adapt
 The TEDICA step may fail to converge if TEDPCA is either too strict
 (i.e., there are too few components) or too lenient (there are too many).
 
+When FastICA fails to converge, ``tedana`` tries again from the same random seed,
+but halves the size of each step after the first 50 iterations.
+This helps when FastICA keeps overshooting the solution.
+If that also fails, ``tedana`` restarts with a new random seed, up to ``--maxrestart`` times.
+
 With updates to the ``tedana`` code, this issue is now rare, but it may happen
 when preprocessing has not been applied to the data, or when improper steps have
 been applied to the data (e.g. rescaling, nuisance regression).
