@@ -551,6 +551,11 @@ def t2smap_workflow(
         backend=backend,
         sample_mask=fit_sample_mask,
     )
+    if censoring:
+        io_generator.add_df_to_file(
+            utils.make_censoring_regressors(sample_mask),
+            "confounds tsv",
+        )
 
     LGR.info("Computing optimal combination")
     # optimally combine data, including the ignored volumes

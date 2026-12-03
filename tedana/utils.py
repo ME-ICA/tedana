@@ -1306,6 +1306,36 @@ def make_censoring_table(sample_mask, dummy_scans=0, tr=None):
     )
 
 
+def make_censoring_regressors(sample_mask):
+    """Build one-hot regressors for the censored volumes.
+
+    Parameters
+    ----------
+    sample_mask : (T,) array_like of bool
+        Mask over the post-dummy volumes, where True means retained.
+
+    Returns
+    -------
+    regressors : :obj:`pandas.DataFrame`
+        Table with one row per post-dummy volume and one column per censored volume,
+        named ``censored_volume_00``, ``censored_volume_01``, etc., in temporal order.
+        Each column is 1 at its censored volume and 0 elsewhere.
+        There are no columns if no volume is censored.
+
+    Notes
+    -----
+    Including all of these regressors in a linear model gives the same estimates for the
+    other regressors as dropping the censored volumes.
+    """
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    censored_idx = np.flatnonzero(~sample_mask)
+    width = max(2, len(str(censored_idx.size - 1)))
+    return pd.DataFrame(
+        np.eye(sample_mask.size, dtype=int)[:, censored_idx],
+        columns=[f"censored_volume_{i:0{width}d}" for i in range(censored_idx.size)],
+    )
+
+
 def get_censoring_metadata(sample_mask, dummy_scans=0, exclude=None):
     """Build the JSON sidecar for the censoring table.
 

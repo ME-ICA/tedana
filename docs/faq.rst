@@ -114,6 +114,11 @@ They are *not* removed from the outputs, so the time series keep their original 
 
 Which volumes were censored is recorded in ``desc-censoring_timeseries.tsv``
 (with a JSON sidecar summarizing the censoring and the projection), and ``ica_reclassify`` reuses it automatically.
+To censor the same volumes in a downstream linear model, either drop them using that table's
+``sample_mask`` column, or include all of the ``censored_volume_XX`` columns from
+``desc-confounds_timeseries.tsv`` as regressors.
+There is one column per censored volume, which is 1 at that volume and 0 elsewhere.
+``ica_reclassify`` does not write these columns, so use the original run's confounds file.
 With censoring, the HFC metric and the component power spectra in the report are computed with a
 floating-mean Lomb-Scargle periodogram at the retained volumes' acquisition times, rather than an FFT.
 In the report, red bars above each carpet plot mark the censored volumes,

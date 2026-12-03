@@ -159,7 +159,9 @@ report.txt                                                                   A s
                                                                              include thermal noise or low variance components.
                                                                              Not the recommended dataset for analysis.
 "confounds tsv": desc-confounds_timeseries.tsv                               Summary time series measures, including RMSE measures
-                                                                             of T2*/S0 model fit.
+                                                                             of T2*/S0 model fit. With censoring, also one
+                                                                             ``censored_volume_XX`` column per censored volume,
+                                                                             which is 1 at that volume and 0 elsewhere.
 references.bib                                                               The BibTeX entries for references cited in
                                                                              report.txt.
 
@@ -843,6 +845,7 @@ or another artifact concentrated there,
 while widespread unmodeled variance may suggest that too few components were retained.
 The maps are also written out as ``desc-[PCA|ICA|ICAAccepted|ICARejected|ICAUnmodeled]_stat-varexp_statmap.nii.gz``,
 so that they can be compared across runs and participants.
+With censoring (``--exclude``), the maps are calculated from the retained volumes only.
 
 .. _pca-plots:
 

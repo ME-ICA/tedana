@@ -970,6 +970,13 @@ def tedana_workflow(
             sample_mask=fit_sample_mask,
         )
 
+    if censoring:
+        # The confounds file does not exist yet if a T2* map was provided
+        io_generator.add_df_to_file(
+            utils.make_censoring_regressors(sample_mask),
+            "confounds tsv",
+        )
+
     # optimally combine data (every volume; PAID weights from retained volumes only)
     data_optcom = combine.make_optcom(
         data_cat,

@@ -459,6 +459,14 @@ class TestT2smap:
         }
         assert confounds["orig"].shape[0] == nb.load(data[0]).shape[3] - dummy_scans
 
+        # One regressor per censored volume is added to the RMSE columns
+        # (input volumes 2 and 4 are post-dummy volumes 1 and 3)
+        assert "rmse_median" in confounds["orig"].columns
+        np.testing.assert_array_equal(
+            confounds["orig"].filter(like="censored_volume_").to_numpy(),
+            [[0, 0], [1, 0], [0, 0], [0, 1]],
+        )
+
         # Retained volumes of the optimally combined data are unchanged as well
         n_vols = nb.load(data[0]).shape[3] - dummy_scans
         retained = np.setdiff1d(

@@ -406,6 +406,14 @@ def test_integration_three_echo_censoring(skip_integration):
     assert metadata["NumberOfCensoredVolumes"] == censored.size
     assert metadata["ProjectionMapsRank"] == len(metadata["RetainedProjectionCorrelation"])
 
+    # One confound regressor per censored volume
+    confounds = _read("orig", "desc-confounds_timeseries.tsv")
+    assert "rmse_median" in confounds.columns
+    np.testing.assert_array_equal(
+        confounds.filter(like="censored_volume_").to_numpy(),
+        np.eye(n_vols)[:, censored],
+    )
+
     # The report summarizes the censoring
     with open(op.join(out_dirs["orig"], "tedana_report.html")) as fobj:
         report = fobj.read()
@@ -443,6 +451,11 @@ def test_integration_three_echo_censoring(skip_integration):
         "S0map.nii.gz",
         "desc-ICA_components.nii.gz",
         "desc-ICA_stat-z_components.nii.gz",
+        "desc-PCA_stat-varexp_statmap.nii.gz",
+        "desc-ICA_stat-varexp_statmap.nii.gz",
+        "desc-ICAAccepted_stat-varexp_statmap.nii.gz",
+        "desc-ICARejected_stat-varexp_statmap.nii.gz",
+        "desc-ICAUnmodeled_stat-varexp_statmap.nii.gz",
     ):
         orig = nb.load(op.join(out_dirs["orig"], fname)).get_fdata()
         spiked = nb.load(op.join(out_dirs["spiked"], fname)).get_fdata()
