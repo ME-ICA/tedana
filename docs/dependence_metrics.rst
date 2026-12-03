@@ -212,7 +212,7 @@ The data must still be in the acquisition grid (e.g., fMRIPrep's ``run`` or ``bo
 On 56 multiband (MB3) runs of one dataset, p-values were calibrated on null maps from
 phase-randomized time courses.
 The 99th percentile of ``slice_group_amp`` on null maps was 0.19,
-and no null map reached ``slice_group_p < 0.001`` with ``slice_group_amp`` above that.
+the largest was 0.26, and no null map passed the thresholds below.
 Undoing slice-timing correction left 90% of the flagged components flagged,
 so slice-timing correction explains little of the structure.
 A term that removed the profile expected from slice-timing correction was tested and dropped:
@@ -223,9 +223,9 @@ The ``demo_slice_group`` tree rejects components with ``slice_group_p < 0.001`` 
 These thresholds were then checked on 11 runs from a second dataset with a different acquisition
 (MB6).
 None of 1100 null maps passed both thresholds, and the largest ``slice_group_amp`` on a null map
-was 0.16.
+was 0.18.
 However, the p-values were not calibrated in the run with the most motion,
-where 31% of null maps had ``slice_group_p < 0.001`` (0.1% in the other ten runs).
+where 27% of null maps had ``slice_group_p < 0.001`` (none did in the other ten runs).
 ``slice_group_p`` should therefore not be used without a threshold on ``slice_group_amp``.
 
 

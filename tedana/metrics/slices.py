@@ -225,7 +225,7 @@ def calculate_slice_group_structure(
     ratio of periodogram power at the multiband harmonics to the remaining power, so
     autocorrelation along the slice axis does not inflate it.
     On null maps (phase-randomized time courses) the p-values were calibrated in most runs, but
-    not in a high-motion run, where 31% of null maps had p < 0.001. The p-value should therefore
+    not in a high-motion run, where 27% of null maps had p < 0.001. The p-value should therefore
     be combined with a threshold on the amplitude.
 
     Slice-timing correction is not modeled. On one multiband dataset, a term that removed the
