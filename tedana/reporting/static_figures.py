@@ -1411,13 +1411,16 @@ def plot_variance_explained_maps(
     cut_coords = _mosaic_cut_coords(io_generator.mask)
 
     for key, name in VARIANCE_EXPLAINED_FIGURES:
-        # Only plot maps written by this run, not stale files from an earlier run
-        if key not in io_generator.registry:
+        # Only plot maps written by this run, not stale files from an earlier run.
+        # ica_reclassify's registry also lists the original run's files, by their paths
+        # relative to the new output directory, so the key alone is not enough.
+        in_file = io_generator.get_name(key)
+        if io_generator.registry.get(key) != os.path.basename(in_file):
             continue
 
         plot_name = f"{io_generator.prefix}{name}.svg"
         _plot_stat_mosaic(
-            in_file=io_generator.get_name(key),
+            in_file=in_file,
             out_file=os.path.join(io_generator.out_dir, "figures", plot_name),
             cmap="viridis",
             mask_img=None,
