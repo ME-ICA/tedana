@@ -657,6 +657,33 @@ def test_write_and_plot_variance_explained_maps(tmp_path, include_pca):
     assert (figures / "desc-PCA_stat-varexp_statmap.svg").exists() == include_pca
 
 
+def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
+    """Maps that are only in the original run's registry are not plotted (ica_reclassify)."""
+    from tedana.io import OutputGenerator
+
+    data, _ = _orthogonal_decomposition(n_voxels=40)
+    orig_dir = tmp_path / "orig"
+    orig_dir.mkdir()
+    orig_generator = _varexp_io_generator(orig_dir, n_voxels=data.shape[0])
+    values = np.linspace(0, 100, data.shape[0])
+    for key in ("PCA varexp img", "ICA varexp img"):
+        orig_generator.save_file(values, key)
+
+    new_dir = tmp_path / "reclassify"
+    io_generator = OutputGenerator(
+        orig_generator.mask,
+        out_dir=str(new_dir),
+        old_registry={"root": str(orig_dir), **orig_generator.registry},
+    )
+    io_generator.mask = orig_generator.mask
+    io_generator.save_file(values, "ICA varexp img")
+
+    reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
+
+    figures = [path.name for path in (new_dir / "figures").iterdir()]
+    assert figures == ["desc-ICA_stat-varexp_statmap.svg"]
+
+
 def test_update_template_bokeh_ica_variance_maps(tmp_path):
     """The ICA variance explained maps appear in the ICA tab without creating a PCA tab."""
     figures = tmp_path / "figures"
