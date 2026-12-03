@@ -4,7 +4,7 @@ import nibabel as nb
 import numpy as np
 import pytest
 
-from tedana.metrics import dependence, spatial
+from tedana.metrics import spatial
 
 
 def _box_mask(shape=(14, 14, 14), pad=1):
@@ -53,11 +53,9 @@ def synthetic_data():
 def test_calculate_edge_t(synthetic_data):
     """Rim maps score high, interior maps low, and unstructured maps near 1."""
     data, mixing, img = synthetic_data
-    weights = dependence.calculate_weights(data_optcom=data, mixing=mixing)
     edge_t = spatial.calculate_edge_t(
         data_optcom=data,
         mixing=mixing,
-        weights=weights,
         mask_img=img,
         brain_mask_img=img,
     )
@@ -77,11 +75,9 @@ def test_calculate_edge_t_smaller_map_mask(synthetic_data):
     small[7, 7, 7] = False
     keep = small[brain]
     small_img = nb.Nifti1Image(small.astype(np.uint8), np.eye(4))
-    weights = dependence.calculate_weights(data_optcom=data[keep], mixing=mixing)
     edge_t = spatial.calculate_edge_t(
         data_optcom=data[keep],
         mixing=mixing,
-        weights=weights,
         mask_img=small_img,
         brain_mask_img=img,
     )
@@ -92,13 +88,11 @@ def test_calculate_edge_t_smaller_map_mask(synthetic_data):
 def test_calculate_edge_t_errors(synthetic_data):
     """Mismatched masks raise errors, and an empty rim returns NaNs."""
     data, mixing, img = synthetic_data
-    weights = dependence.calculate_weights(data_optcom=data, mixing=mixing)
     other_img = nb.Nifti1Image(np.ones((5, 5, 5), np.uint8), np.eye(4))
     with pytest.raises(ValueError, match="do not match"):
         spatial.calculate_edge_t(
             data_optcom=data,
             mixing=mixing,
-            weights=weights,
             mask_img=img,
             brain_mask_img=other_img,
         )
@@ -107,7 +101,6 @@ def test_calculate_edge_t_errors(synthetic_data):
         spatial.calculate_edge_t(
             data_optcom=data[:-1],
             mixing=mixing,
-            weights=weights[:-1],
             mask_img=img,
             brain_mask_img=img,
         )
@@ -120,7 +113,6 @@ def test_calculate_edge_t_errors(synthetic_data):
     edge_t = spatial.calculate_edge_t(
         data_optcom=data[keep],
         mixing=mixing,
-        weights=weights[keep],
         mask_img=interior_img,
         brain_mask_img=img,
     )

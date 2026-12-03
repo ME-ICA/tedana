@@ -85,6 +85,7 @@ def test_smoke_generate_metrics(testdata1):
         dummy_scans=0,
     )
 
+    mask_denoise = testdata1["adaptive_mask"] >= 1
     mask_clf = testdata1["adaptive_mask"].copy()
     mask_clf[mask_clf < 3] = 0
     mask_clf = mask_clf.astype(bool)
@@ -101,7 +102,10 @@ def test_smoke_generate_metrics(testdata1):
         external_regressors=external_regressors,
         external_regressor_config=external_regressor_config_expanded,
         metrics=metrics,
+        data_optcom_denoise=testdata1["data_optcom"][mask_denoise, :],
+        mask_denoise_img=unmask(mask_denoise, testdata1["generator"].mask),
     )
+    assert np.all(np.isfinite(component_table["edge_t"]))
     assert isinstance(component_table, pd.DataFrame)
     # new_mixing should have flipped signs compared to mixing.
     # multiplying by "optimal sign" will flip the signs back so it should match
@@ -187,6 +191,20 @@ def test_generate_metrics_fails(testdata1):
             io_generator=testdata1["generator"],
             label="ICA",
             metrics=metrics,
+        )
+
+    # edge_t needs the data in the denoising mask
+    with pytest.raises(ValueError, match="data_optcom_denoise and mask_denoise_img are required"):
+        component_table, _ = collect.generate_metrics(
+            data_cat=testdata1["data_cat"],
+            data_optcom=testdata1["data_optcom"],
+            mixing=testdata1["mixing"],
+            adaptive_mask=testdata1["adaptive_mask"],
+            mask_img=testdata1["generator"].mask,
+            tes=testdata1["tes"],
+            io_generator=testdata1["generator"],
+            label="ICA",
+            metrics=["edge_t"],
         )
 
 

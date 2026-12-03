@@ -935,6 +935,10 @@ def tedana_workflow(
                 external_regressors=external_regressors,
                 external_regressor_config=selector.tree["external_regressor_config"],
                 seed=metric_seed,
+                data_optcom_denoise=(
+                    data_optcom[mask_denoise, :] if "edge_t" in necessary_metrics else None
+                ),
+                mask_denoise_img=unmask(mask_denoise, io_generator.mask),
             )
             LGR.info("Selecting components from ICA results")
             selector = selection.automatic_selection(
@@ -997,6 +1001,10 @@ def tedana_workflow(
             external_regressors=external_regressors,
             external_regressor_config=selector.tree["external_regressor_config"],
             seed=fixed_seed,
+            data_optcom_denoise=(
+                data_optcom[mask_denoise, :] if "edge_t" in necessary_metrics else None
+            ),
+            mask_denoise_img=unmask(mask_denoise, io_generator.mask),
         )
         selector = selection.automatic_selection(
             component_table,

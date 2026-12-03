@@ -7,6 +7,8 @@ import numpy.typing as npt
 from nilearn import image
 from scipy import ndimage, stats
 
+from tedana.metrics.dependence import calculate_weights
+
 LGR = logging.getLogger("GENERAL")
 
 
@@ -38,7 +40,6 @@ def calculate_edge_t(
     *,
     data_optcom: npt.NDArray,
     mixing: npt.NDArray,
-    weights: npt.NDArray,
     mask_img,
     brain_mask_img,
     n_layers: int = 1,
@@ -55,11 +56,12 @@ def calculate_edge_t(
     ----------
     data_optcom : (Mb x T) array_like
         Optimally combined data, already masked with ``mask_img``.
+        This should include every voxel with usable data in at least one echo
+        (i.e., the mask used for denoising).
+        The more conservative mask used for classification leaves out much of the edge of the
+        brain, so it would leave few voxels in the rim.
     mixing : (T x C) array_like
         Mixing matrix.
-    weights : (Mb x C) array_like
-        Standardized parameter estimates of ``data_optcom`` on ``mixing``,
-        from :func:`tedana.metrics.dependence.calculate_weights`.
     mask_img : img_like
         Mask defining the samples in ``data_optcom``.
     brain_mask_img : img_like
@@ -99,11 +101,11 @@ def calculate_edge_t(
         )
 
     assert data_optcom.shape[1] == mixing.shape[0]
-    assert weights.shape == (data_optcom.shape[0], mixing.shape[1])
 
     rim = make_rim_mask(brain_mask=brain, n_layers=n_layers)[mask]
 
     # Residual variance of each z-scored voxel after fitting the full mixing matrix
+    weights = calculate_weights(data_optcom=data_optcom, mixing=mixing)
     data_z = stats.zscore(data_optcom, axis=-1)
     mixing_z = stats.zscore(mixing, axis=0)
     residual_var = np.var(data_z - weights @ mixing_z.T, axis=-1)

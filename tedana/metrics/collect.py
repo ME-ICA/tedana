@@ -39,6 +39,8 @@ def generate_metrics(
     external_regressor_config: Union[List[Dict], None] = None,
     seed: int = 0,
     metrics: Union[List[str], None] = None,
+    data_optcom_denoise: Union[npt.NDArray, None] = None,
+    mask_denoise_img: Union[nb.Nifti1Image, None] = None,
 ) -> Tuple[pd.DataFrame, npt.NDArray]:
     """Fit TE-dependence and -independence models to components.
 
@@ -79,6 +81,13 @@ def generate_metrics(
         Random seed for metrics that use random sampling. Default is 0.
     metrics : list
         List of metrics to return
+    data_optcom_denoise : None or (Md x T) array_like, optional
+        Optimally combined data in the mask used for denoising, where `Md` is samples with good
+        data in at least one echo.
+        Required when ``metrics`` includes ``"edge_t"``.  Default is None.
+    mask_denoise_img : None or img_like, optional
+        Mask defining the samples in ``data_optcom_denoise``.
+        Required when ``metrics`` includes ``"edge_t"``.  Default is None.
 
     Returns
     -------
@@ -402,21 +411,26 @@ def generate_metrics(
         )
 
     if "edge_t" in required_metrics:
+        if (data_optcom_denoise is None) or (mask_denoise_img is None):
+            raise ValueError(
+                "data_optcom_denoise and mask_denoise_img are required to calculate edge_t."
+            )
+
         LGR.info("Calculating edge enrichment (edge_t)")
         RepLGR.info(
             "Edge enrichment (edge_t) was calculated for each component as the share of the "
             "component's squared standardized parameter estimates, scaled by each voxel's "
             "residual variance, in the outer voxel layer of the brain mask, divided by that "
             "layer's share of voxels, following the edge features of FIX "
-            "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}."
+            "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}. "
+            "Unlike the other metrics, edge_t was calculated over all voxels with good data in "
+            "at least the first echo."
         )
-        brain_mask_img = io_generator.mask if io_generator.mask is not None else mask_img
         component_table["edge_t"] = spatial.calculate_edge_t(
-            data_optcom=data_optcom,
+            data_optcom=data_optcom_denoise,
             mixing=mixing,
-            weights=metric_maps["map weight"],
-            mask_img=mask_img,
-            brain_mask_img=brain_mask_img,
+            mask_img=mask_denoise_img,
+            brain_mask_img=io_generator.mask,
         )
 
     # Composite metrics
@@ -826,6 +840,7 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
                 "each divided by the voxel's residual variance after fitting all components, "
                 "that falls in the outer voxel layer of the brain mask, divided by that "
                 "layer's share of voxels. "
+                "Calculated over all voxels with good data in at least the first echo. "
                 "Maps without spatial structure have values near 1. "
                 "Higher values indicate that the component is concentrated at the edge of the "
                 "brain, as is common for motion artifacts."

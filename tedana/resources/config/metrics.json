@@ -83,7 +83,6 @@
         "edge_t": [
             "data_optcom",
             "mixing",
-            "map weight",
             "mask"
         ],
         "map FT2": [

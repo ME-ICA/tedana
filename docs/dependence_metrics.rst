@@ -197,8 +197,10 @@ t-statistic.
 divided by the rim's share of voxels.
 The base mask is used, rather than the adaptive mask,
 so that holes from signal dropout do not count as edges.
-Only voxels in the mask used for the other component metrics enter the calculation,
-so rim voxels lost to signal dropout are left out.
+Unlike the other component metrics, ``edge_t`` is calculated over all voxels with good data
+in at least the first echo, which is the mask used for denoising.
+The mask used for the other metrics requires good data in at least three echoes,
+which leaves out much of the edge of the brain.
 
 Scaling by the residual variance is what gives ``edge_t`` a stable reference:
 maps without spatial structure have values near 1.
