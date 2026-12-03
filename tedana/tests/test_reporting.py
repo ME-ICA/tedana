@@ -689,6 +689,79 @@ def test_write_and_plot_variance_explained_maps(tmp_path, include_pca):
     assert (figures / "desc-PCA_stat-varexp_statmap.svg").exists() == include_pca
 
 
+def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
+    """Maps that are only in the original run's registry are not plotted (ica_reclassify)."""
+    from tedana.io import OutputGenerator
+
+    data, _ = _orthogonal_decomposition(n_voxels=40)
+    orig_dir = tmp_path / "orig"
+    orig_dir.mkdir()
+    orig_generator = _varexp_io_generator(orig_dir, n_voxels=data.shape[0])
+    values = np.linspace(0, 100, data.shape[0])
+    for key in ("PCA varexp img", "ICA varexp img"):
+        orig_generator.save_file(values, key)
+
+    new_dir = tmp_path / "reclassify"
+    io_generator = OutputGenerator(
+        orig_generator.mask,
+        out_dir=str(new_dir),
+        old_registry={"root": str(orig_dir), **orig_generator.registry},
+    )
+    io_generator.mask = orig_generator.mask
+    io_generator.save_file(values, "ICA varexp img")
+
+    reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
+
+    figures = [path.name for path in (new_dir / "figures").iterdir()]
+    assert figures == ["desc-ICA_stat-varexp_statmap.svg"]
+
+
+def test_write_variance_explained_maps_censoring(tmp_path):
+    """With a sample mask, the maps describe the retained volumes only."""
+    data, mixing = _orthogonal_decomposition(n_voxels=40)
+    n_vols = data.shape[1]
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[2, 3, n_vols - 1]] = False
+    data[:, ~sample_mask] += 1e4
+    component_table = pd.DataFrame(
+        {"classification": ["accepted", "rejected", "accepted", "rejected"]}
+    )
+    io_generator = _varexp_io_generator(tmp_path, n_voxels=data.shape[0])
+
+    # As in the workflow, the PCA mixing matrix is n/a at censored volumes
+    pca_mixing = mixing.copy()
+    pca_mixing[~sample_mask, :] = np.nan
+    io_generator.save_file(pd.DataFrame(pca_mixing), "PCA mixing tsv")
+    io_generator.save_file(
+        pd.DataFrame({"classification": ["accepted"] * mixing.shape[1]}),
+        "PCA metrics tsv",
+    )
+
+    reporting.quality_metrics.write_variance_explained_maps(
+        data_optcom=data,
+        mixing=mixing,
+        component_table=component_table,
+        mask=np.ones(data.shape[0], dtype=bool),
+        io_generator=io_generator,
+        sample_mask=sample_mask,
+    )
+
+    expected = reporting.quality_metrics.calculate_variance_explained_maps(
+        data[:, sample_mask],
+        mixing[sample_mask, :],
+        component_table,
+    )
+    for key, label in (
+        ("ICA varexp img", "total"),
+        ("ICA accepted varexp img", "accepted"),
+        ("ICA rejected varexp img", "rejected"),
+        ("ICA unmodeled varexp img", "unmodeled"),
+        ("PCA varexp img", "total"),
+    ):
+        values = nb.load(io_generator.get_name(key)).get_fdata().ravel()[: data.shape[0]]
+        np.testing.assert_allclose(values, expected[label], rtol=1e-5, err_msg=key)
+
+
 def test_update_template_bokeh_ica_variance_maps(tmp_path):
     """The ICA variance explained maps appear in the ICA tab without creating a PCA tab."""
     figures = tmp_path / "figures"
