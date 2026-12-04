@@ -367,7 +367,8 @@ def tedpca(
         data_cat=data_cat,
         data_optcom=data_optcom,
         mixing=comp_ts,
-        adaptive_mask=adaptive_mask,
+        # Only use voxels from the decomposition
+        adaptive_mask=np.where(mask, adaptive_mask, 0),
         mask_img=io_generator.mask,
         tes=tes,
         n_independent_echos=n_independent_echos,
