@@ -418,9 +418,7 @@ def generate_metrics(
             "component's squared standardized parameter estimates, scaled by each voxel's "
             "residual variance, in the outer voxel layer of the mask, divided by that layer's "
             "share of voxels, following the edge features of FIX "
-            "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}. "
-            "Unlike the other metrics, edge_t was calculated over a mask of all voxels with "
-            "good data in at least the first echo."
+            "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}."
         )
         mask_denoise = adaptive_mask >= 1
         component_table["edge_t"] = spatial.calculate_edge_t(
