@@ -134,8 +134,6 @@ def generate_metrics(
     # Most metrics are limited to voxels with good data in at least three echoes
     mask_clf = adaptive_mask >= 3
     mask_clf_img = unmask(mask_clf, mask_img)
-    data_cat_clf = data_cat[mask_clf, ...]
-    data_optcom_clf = data_optcom[mask_clf, :]
 
     # Ensure that echo times are in an array, rather than a list
     tes = np.asarray(tes)
@@ -169,7 +167,7 @@ def generate_metrics(
     if "map weight" in required_metrics:
         LGR.info("Calculating standardized parameter estimate maps for optimally combined data")
         metric_maps["map weight"] = dependence.calculate_weights(
-            data_optcom=data_optcom_clf,
+            data_optcom=data_optcom[mask_clf, :],
             mixing=mixing,
         )
         signs = determine_signs(metric_maps["map weight"], axis=0)
@@ -187,12 +185,12 @@ def generate_metrics(
     if "map optcom betas" in required_metrics:
         LGR.info("Calculating unstandardized parameter estimate maps for optimally combined data")
         metric_maps["map optcom betas"] = dependence.calculate_betas(
-            data=data_optcom_clf,
+            data=data_optcom[mask_clf, :],
             mixing=mixing,
         )
         if io_generator.verbose:
             metric_maps["map echo betas"] = dependence.calculate_betas(
-                data=data_cat_clf,
+                data=data_cat[mask_clf, ...],
                 mixing=mixing,
             )
 
@@ -200,7 +198,7 @@ def generate_metrics(
         LGR.info("Calculating percent signal change maps")
         # used in kundu v3.2 tree
         metric_maps["map percent signal change"] = dependence.calculate_psc(
-            data_optcom=data_optcom_clf,
+            data_optcom=data_optcom[mask_clf, :],
             optcom_betas=metric_maps["map optcom betas"],
         )
 
@@ -212,14 +210,14 @@ def generate_metrics(
         # This works around the fragility of z-statistics when there are many components and
         # few degrees of freedom.
         metric_maps["map univariate Z statistics"] = voxelwise_univariate_zstats(
-            data=data_optcom_clf,
+            data=data_optcom[mask_clf, :],
             mixing=mixing,
         )
 
     if ("map FT2" in required_metrics) or ("map FS0" in required_metrics):
         LGR.info("Calculating F-statistic maps")
         m_t2, m_s0, p_m_t2, p_m_s0 = dependence.calculate_f_maps(
-            data_cat=data_cat_clf,
+            data_cat=data_cat[mask_clf, ...],
             mixing=mixing,
             adaptive_mask=adaptive_mask[mask_clf],
             tes=tes,
@@ -321,20 +319,23 @@ def generate_metrics(
     if "marginal R-squared" in required_metrics:
         LGR.info("Calculating marginal R-squared")
         component_table["marginal R-squared"] = dependence.calculate_marginal_r2(
-            data_optcom=data_optcom_clf,
+            data_optcom=data_optcom[mask_clf, :],
             mixing=mixing,
         )
 
     if "semi-partial R-squared" in required_metrics:
         LGR.info("Calculating semi-partial R-squared")
         component_table["semi-partial R-squared"] = dependence.calculate_semipartial_r2(
-            data_optcom=data_optcom_clf,
+            data_optcom=data_optcom[mask_clf, :],
             mixing=mixing,
         )
 
     if "partial R-squared" in required_metrics:
         LGR.info("Calculating partial R-squared")
-        total_r2 = dependence.calculate_total_r2(data_optcom=data_optcom_clf, mixing=mixing)
+        total_r2 = dependence.calculate_total_r2(
+            data_optcom=data_optcom[mask_clf, :],
+            mixing=mixing,
+        )
         component_table["partial R-squared"] = dependence.calculate_partial_r2(
             semipartial_r2=component_table["semi-partial R-squared"],
             total_r2=total_r2,
