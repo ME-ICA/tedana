@@ -1,7 +1,10 @@
 """Tests for tedana.metrics.collect."""
 
+import os.path as op
+
 import pandas as pd
 
+from tedana import io, utils
 from tedana.metrics import collect
 
 
@@ -102,3 +105,22 @@ def test_get_metadata_external_regressors():
     assert "Units" in motion_x_meta
     assert "motion_x" in motion_x_meta["Description"]
     assert "Pearson correlation coefficient" in motion_x_meta["Units"]
+
+
+def test_metric_metadata_config():
+    """Check that every entry in the metric metadata config file is usable."""
+    config = io.load_yaml(op.join(utils.get_resource_path(), "config", "metric_metadata.yml"))
+
+    for column, metadata in config.items():
+        assert isinstance(column, str)
+        assert set(metadata) <= {"LongName", "Description", "Units", "Levels"}, column
+        # Unquoted YAML values may be parsed as other types (e.g., "no" as False)
+        for field in ("LongName", "Description"):
+            assert isinstance(metadata[field], str), f"{column}: {field}"
+
+        assert isinstance(metadata.get("Units", ""), str), column
+        for level, description in metadata.get("Levels", {}).items():
+            assert isinstance(description, str), f"{column}: {level}"
+
+    # Every described column is returned when it is in the component table
+    assert collect.get_metadata(pd.DataFrame(columns=list(config))) == config
