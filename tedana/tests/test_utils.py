@@ -793,6 +793,22 @@ def test_setup_censoring():
     assert fit_sample_mask is None
 
 
+def test_select_data():
+    """Voxels and volumes are selected together from 2D and 3D data."""
+    data = np.arange(4 * 3 * 5).reshape(4, 3, 5)
+    mask = np.array([1, 0, 1, 1])
+    sample_mask = np.array([True, False, True, True, False])
+    voxels = [0, 2, 3]
+    volumes = [0, 2, 3]
+
+    selected = utils.select_data(data, mask, sample_mask)
+    np.testing.assert_array_equal(selected, data[voxels][:, :, volumes])
+    selected = utils.select_data(data[:, 0, :], mask, sample_mask)
+    np.testing.assert_array_equal(selected, data[voxels, 0, :][:, volumes])
+    np.testing.assert_array_equal(utils.select_data(data, mask), data[voxels])
+    np.testing.assert_array_equal(utils.select_data(data[:, 0, :], mask), data[voxels, 0, :])
+
+
 def test_make_censoring_table():
     """The censoring table maps post-dummy volumes to input volumes and times."""
     sample_mask = np.array([True, False, False, True, True])

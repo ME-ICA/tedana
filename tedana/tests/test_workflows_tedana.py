@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 from sklearn.exceptions import ConvergenceWarning
 
+from tedana import decomposition, gscontrol, metrics
 from tedana.decomposition import ica
 from tedana.metrics.external import RegressError
 from tedana.selection.component_selector import ComponentSelector
@@ -21,8 +22,11 @@ def _write_synthetic_data(tmp_path, n_vols=30):
     """Write small three-echo data and a mask, and return their paths."""
     rng = np.random.default_rng(0)
     shape = (8, 8, 8)
-    s0 = 1000 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
-    r2s = (1 / 40) * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    # S0 and T2* vary across voxels, because nilearn cannot plot nearly constant maps
+    s0 = rng.uniform(800, 1200, size=(*shape, 1))
+    s0 = s0 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    r2s = 1 / rng.uniform(30, 50, size=(*shape, 1))
+    r2s = r2s * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
     files = []
     for i_echo, te in enumerate(TES):
         data = s0 * np.exp(-te * r2s) + rng.normal(size=(*shape, n_vols))
@@ -177,3 +181,67 @@ def test_tedana_workflow_regressor_constant_after_censoring(tmp_path):
         )
 
     assert not (out_dir / "T2starmap.nii.gz").exists()
+
+
+@pytest.mark.parametrize("supply_mixing", [False, True])
+def test_tedana_workflow_fits_gsr_data(tmp_path, monkeypatch, supply_mixing):
+    """PCA and the component metrics use the data after global signal regression."""
+    files, mask_file = _write_synthetic_data(tmp_path)
+    kwargs = {"mask": mask_file, "tedpca": 5, "maxrestart": 0, "no_reports": True}
+    if supply_mixing:
+        mixing_file = str(tmp_path / "mixing.tsv")
+        mixing = np.random.default_rng(1).normal(size=(30, 5))
+        pd.DataFrame(mixing).to_csv(mixing_file, sep="\t", index=False)
+        kwargs["mixing_file"] = mixing_file
+
+    gscontrol_raw = gscontrol.gscontrol_raw
+    tedpca = decomposition.tedpca
+    generate_metrics = metrics.collect.generate_metrics
+    gsr_outputs = []
+    fitted = {}
+
+    def record_gsr(**gsr_kwargs):
+        gsr_outputs.extend(gscontrol_raw(**gsr_kwargs))
+        return tuple(gsr_outputs)
+
+    def record_pca(data_cat, data_optcom, mask, *args, **pca_kwargs):
+        fitted["PCA"] = (data_cat[mask], data_optcom[mask])
+        return tedpca(data_cat, data_optcom, mask, *args, **pca_kwargs)
+
+    def record_metrics(**metrics_kwargs):
+        if metrics_kwargs["label"] == "ICA":
+            fitted["metrics"] = (metrics_kwargs["data_cat"], metrics_kwargs["data_optcom"])
+
+        return generate_metrics(**metrics_kwargs)
+
+    monkeypatch.setattr(gscontrol, "gscontrol_raw", record_gsr)
+    monkeypatch.setattr(decomposition, "tedpca", record_pca)
+    monkeypatch.setattr(metrics.collect, "generate_metrics", record_metrics)
+    tedana_workflow(files, TES, out_dir=str(tmp_path / "out"), gscontrol=["gsr"], **kwargs)
+
+    assert set(fitted) == ({"metrics"} if supply_mixing else {"PCA", "metrics"})
+    for data_cat, data_optcom in fitted.values():
+        # Every voxel has three good echoes in these data, so no voxels are masked out
+        np.testing.assert_array_equal(data_cat, gsr_outputs[0])
+        np.testing.assert_array_equal(data_optcom, gsr_outputs[1])
+
+
+def test_tedana_workflow_censoring_verbose(tmp_path):
+    """The per-echo outputs keep every volume, including the censored ones."""
+    files, mask_file = _write_synthetic_data(tmp_path)
+    out_dir = tmp_path / "out"
+    tedana_workflow(
+        files,
+        TES,
+        out_dir=str(out_dir),
+        mask=mask_file,
+        tedpca=5,
+        maxrestart=0,
+        exclude="3,4,20",
+        no_reports=True,
+        verbose=True,
+    )
+    for i_echo in range(len(TES)):
+        data = nb.load(out_dir / f"echo-{i_echo + 1}_desc-Denoised_bold.nii.gz").get_fdata()
+        assert data.shape[-1] == 30
+        assert np.all(data[..., [3, 4, 20]].std(axis=(0, 1, 2)) > 0)

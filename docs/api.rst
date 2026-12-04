@@ -321,6 +321,7 @@ API
    get_sample_mask
    setup_censoring
    make_censoring_table
+   select_data
    make_censoring_regressors
    get_censoring_metadata
    get_tr_seconds

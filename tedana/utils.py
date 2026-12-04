@@ -1268,6 +1268,37 @@ def _longest_run(values):
     return longest
 
 
+def select_data(data, mask, sample_mask=None):
+    """Select voxels and retained volumes with a single copy of the data.
+
+    Indexing the voxels and the volumes separately would make an intermediate copy.
+
+    Parameters
+    ----------
+    data : (Mb [x E] x T) :obj:`numpy.ndarray`
+        Data array, where `Mb` is samples in base mask, `E` is echos, and `T` is time.
+    mask : (Mb,) :obj:`numpy.ndarray` of bool
+        Voxels to select.
+    sample_mask : (T,) :obj:`numpy.ndarray` of bool or None, optional
+        Volumes to select. If None, all volumes are selected. Default is None.
+
+    Returns
+    -------
+    (M [x E] x R) :obj:`numpy.ndarray`
+        A copy of the selected data, where `M` is selected voxels and `R` is selected
+        volumes.
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if sample_mask is None:
+        return data[mask, ...]
+
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    if data.ndim == 2:
+        return data[np.ix_(mask, sample_mask)]
+
+    return data[np.ix_(mask, np.arange(data.shape[1]), sample_mask)]
+
+
 def make_censoring_table(sample_mask, dummy_scans=0, tr=None):
     """Build the per-volume censoring table.
 

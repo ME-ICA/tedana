@@ -889,11 +889,8 @@ def tedana_workflow(
                 "Heavy censoring reduces the data available for estimation and can bias "
                 "spectral metrics such as HFC."
             )
-
-        data_cat_fit = data_cat[:, :, sample_mask]
     else:
         n_retained = n_vols
-        data_cat_fit = data_cat
         censoring_metadata = None
         # An earlier run in this directory may have been censored
         io_generator.remove_stale_file("censoring tsv")
@@ -921,7 +918,7 @@ def tedana_workflow(
     # Create an adaptive mask with at least 1 good echo, for denoising
     # (from retained volumes only when censoring)
     mask_denoise, masksum_denoise = utils.make_adaptive_mask(
-        data_cat_fit,
+        data_cat[:, :, sample_mask] if censoring else data_cat,
         n_independent_echos=n_independent_echos,
         threshold=1,
         methods=masktype,
@@ -967,7 +964,6 @@ def tedana_workflow(
             masksum_denoise=masksum_denoise,
             interpolate_failing_voxels=interpolate_failing_voxels,
             io_generator=io_generator,
-            data_without_excluded_vols=data_cat_fit if censoring else None,
             n_threads=n_threads,
             backend=backend,
             sample_mask=fit_sample_mask,
@@ -990,7 +986,6 @@ def tedana_workflow(
         sample_mask=fit_sample_mask,
     )
     del t2s_full
-    data_optcom_fit = data_optcom[:, sample_mask] if censoring else data_optcom
 
     if "gsr" in gscontrol:
         # regress out global signal
@@ -1005,6 +1000,13 @@ def tedana_workflow(
     fout = io_generator.save_file(data_optcom, "combined img")
     LGR.info(f"Writing optimally combined data set: {fout}")
 
+    # From here on, the multi-echo data are only used for fitting, except that the
+    # per-echo outputs (verbose only) need every volume. Otherwise, keep only the
+    # retained volumes, so that the censored ones don't take up memory.
+    data_cat_full = data_cat if verbose else None
+    if censoring:
+        data_cat = data_cat[:, :, sample_mask]
+
     # Default r_ica results to None as they are expected for the reports
     cluster_labels = None
     similarity_t_sne = None
@@ -1014,8 +1016,8 @@ def tedana_workflow(
         # Identify and remove thermal noise from data
         # (fit to retained volumes only when censoring)
         data_reduced, n_components = decomposition.tedpca(
-            data_cat_fit,
-            data_optcom_fit,
+            data_cat,
+            data_optcom[:, sample_mask] if censoring else data_optcom,
             mask_clf,
             masksum_clf,
             io_generator,
@@ -1073,8 +1075,12 @@ def tedana_workflow(
             necessary_metrics = sorted(list(set(necessary_metrics + extra_metrics)))
 
             component_table, mixing = metrics.collect.generate_metrics(
-                data_cat=data_cat_fit[mask_clf, ...],
-                data_optcom=data_optcom_fit[mask_clf, :],
+                data_cat=data_cat[mask_clf, ...],
+                data_optcom=utils.select_data(
+                    data_optcom,
+                    mask_clf,
+                    fit_sample_mask,
+                ),
                 mixing=mixing,
                 adaptive_mask=masksum_clf[mask_clf],
                 mask_img=unmask(mask_clf, io_generator.mask),
@@ -1149,8 +1155,8 @@ def tedana_workflow(
         necessary_metrics = sorted(list(set(necessary_metrics + extra_metrics)))
 
         component_table, mixing = metrics.collect.generate_metrics(
-            data_cat=data_cat_fit[mask_clf, ...],
-            data_optcom=data_optcom_fit[mask_clf, :],
+            data_cat=data_cat[mask_clf, ...],
+            data_optcom=utils.select_data(data_optcom, mask_clf, fit_sample_mask),
             mixing=mixing,
             adaptive_mask=masksum_clf[mask_clf],
             mask_img=unmask(mask_clf, io_generator.mask),
@@ -1226,7 +1232,9 @@ def tedana_workflow(
     # (Both use the retained volumes only.)
     reporting.quality_metrics.calculate_rejected_components_impact(selector, mixing_fit)
     reporting.quality_metrics.calculate_variance_summary(
-        selector, data_optcom_fit[mask_clf, :], mixing_fit
+        selector,
+        utils.select_data(data_optcom, mask_clf, fit_sample_mask),
+        mixing_fit,
     )
 
     # Save component selector and tree
@@ -1315,7 +1323,7 @@ def tedana_workflow(
 
     if verbose:
         io.writeresults_echoes(
-            data_cat,
+            data_cat_full,
             mixing,
             mask_denoise,
             component_table,
