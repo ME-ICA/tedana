@@ -1144,7 +1144,6 @@ def t2smap_subworkflow(
     masksum_denoise,
     interpolate_failing_voxels,
     io_generator,
-    data_without_excluded_vols=None,
     n_threads=1,
     backend="cpu",
     sample_mask=None,
@@ -1176,12 +1175,10 @@ def t2smap_subworkflow(
         Whether to interpolate failing voxels.
     io_generator : :obj:`tedana.io.IOGenerator`
         The IO generator to use.
-    data_without_excluded_vols : (Mb x E x T) :obj:`numpy.ndarray` or None, optional
-        Multi-echo data array, where `Mb` is samples in base mask, `E` is echos,
-        and `T` is time. If None, the data_cat is used.
     sample_mask : (T,) :obj:`numpy.ndarray` of bool or None, optional
         Volumes of ``data_cat`` that were retained (True) rather than censored.
-        Used so that the RMSE map and decay metrics summarize retained volumes only.
+        The model is fit to the retained volumes, and the RMSE map and decay metrics
+        summarize them only.
         The per-volume RMSE confounds still cover every volume.
         If None, all volumes are used. Default is None.
 
@@ -1193,10 +1190,7 @@ def t2smap_subworkflow(
     n_fit_failures = None
     n_fit_failures_after_interpolation = None
 
-    data_for_fit = (
-        data_without_excluded_vols if data_without_excluded_vols is not None else data_cat
-    )
-    data_for_fit = data_for_fit[mask_denoise, ...]
+    data_for_fit = utils.select_data(data_cat, mask_denoise, sample_mask)
     masksum_masked = masksum_denoise[mask_denoise]
     decay_function = fit_decay if fitmode == "all" else fit_decay_ts
     t2s_full, s0_full, failures, t2s_var, s0_var, t2s_s0_covar = decay_function(
@@ -1341,10 +1335,8 @@ def t2smap_subworkflow(
             io_generator.save_file(s0_var, "s0 variance img", mask=mask_denoise)
             io_generator.save_file(t2s_s0_covar, "t2star-s0 covariance img", mask=mask_denoise)
 
-    del data_without_excluded_vols
-
     # Delete unused variables
-    del failures, t2s_var, s0_var, t2s_s0_covar
+    del data_for_fit, failures, t2s_var, s0_var, t2s_s0_covar
 
     t2s_full, s0_full, t2s_limited, s0_limited = modify_t2s_s0_maps(
         t2s=t2s_full,
