@@ -449,6 +449,7 @@ def ica_reclassify_workflow(
     # Reuse the original run's temporal censoring, if any. Runs without a censoring
     # table (including runs from older versions of tedana) retain every volume.
     sample_mask = None
+    censoring_metadata = None
     if ioh.get_file_path("censoring tsv"):
         censoring_table = ioh.get_file_contents("censoring tsv")
         sample_mask = censoring_table["sample_mask"].to_numpy().astype(bool)
@@ -471,6 +472,9 @@ def ica_reclassify_workflow(
                     f"--gscontrol {' '.join(unsupported)} is not yet supported for runs "
                     "with censored volumes."
                 )
+
+            if ioh.get_file_path("censoring json"):
+                censoring_metadata = ioh.get_file_contents("censoring json")
 
     mixing_fit = mixing if sample_mask is None else mixing[sample_mask, :]
     # If global signal was removed in the previous run, we can assume that
@@ -552,6 +556,10 @@ def ica_reclassify_workflow(
         to_copy.append("censoring tsv")
         if ioh.get_file_path("censoring json"):
             to_copy.append("censoring json")
+    else:
+        # An earlier reclassification in this directory may have been of a censored run
+        io_generator.remove_stale_file("censoring tsv")
+        io_generator.remove_stale_file("censoring json")
 
     for tc in to_copy:
         print(tc)
@@ -725,17 +733,24 @@ def ica_reclassify_workflow(
             mask=mask_denoise_img,
             io_generator=io_generator,
             gscontrol=gscontrol,
+            sample_mask=sample_mask,
         )
         reporting.static_figures.comp_figures(
             component_table=component_table,
             mixing=mixing_orig,
             io_generator=io_generator,
             png_cmap=png_cmap,
+            sample_mask=sample_mask,
         )
         reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
 
         LGR.info("Generating dynamic report")
-        reporting.generate_report(io_generator, cluster_labels=None, similarity_t_sne=None)
+        reporting.generate_report(
+            io_generator,
+            cluster_labels=None,
+            similarity_t_sne=None,
+            censoring_metadata=censoring_metadata,
+        )
 
     io_generator.save_self()
 

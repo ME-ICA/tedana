@@ -32,16 +32,6 @@ def _get_tr(io_generator):
     return tr
 
 
-def _get_sample_mask(io_generator):
-    """Return the run's temporal sample mask from the censoring table, or None."""
-    fname = io_generator.get_name("censoring tsv")
-    if not fname or not os.path.isfile(fname):
-        return None
-
-    sample_mask = pd.read_table(fname)["sample_mask"].to_numpy().astype(bool)
-    return None if sample_mask.all() else sample_mask
-
-
 def _censored_runs(sample_mask):
     """Return (start, stop) volume indices of each run of censored volumes, stop exclusive."""
     censored = np.concatenate(([False], ~np.asarray(sample_mask, dtype=bool), [False]))
@@ -183,6 +173,7 @@ def carpet_plot(
     mask,
     io_generator,
     gscontrol=None,
+    sample_mask=None,
 ):
     """Generate a set of carpet plots for the combined and denoised data.
 
@@ -199,12 +190,10 @@ def carpet_plot(
         If any gscontrol methods were applied, then additional carpet plots will be generated for
         pertinent outputs from those steps.
         Default is None.
-
-    Notes
-    -----
-    If the run was censored, a strip of red bars above each carpet marks the censored volumes.
+    sample_mask : (T,) array_like of bool or None, optional
+        True for retained volumes. A strip of red bars above each carpet marks the
+        censored volumes. Default is None (nothing censored).
     """
-    sample_mask = _get_sample_mask(io_generator)
     optcom_img = masking.unmask(optcom_ts.T, io_generator.mask)
     dn_img = masking.unmask(denoised_ts.T, io_generator.mask)
     hik_img = masking.unmask(hikts.T, io_generator.mask)
@@ -568,7 +557,7 @@ def _generate_single_component_figure(
     )
 
 
-def comp_figures(component_table, mixing, io_generator, png_cmap):
+def comp_figures(component_table, mixing, io_generator, png_cmap, sample_mask=None):
     """Create static figures that highlight certain aspects of tedana processing.
 
     This includes a figure for each component showing the component time course,
@@ -586,6 +575,9 @@ def comp_figures(component_table, mixing, io_generator, png_cmap):
         Output Generator object to use for this workflow
     png_cmap : str
         Colormap to use for the spatial map.
+    sample_mask : (T,) array_like of bool or None, optional
+        True for retained volumes. Censored volumes are shaded in the time series, and
+        left out of the spectrum. Default is None (nothing censored).
     """
     component_betas_file = io_generator.get_name("ICA components img")
     component_betas_img = nb.load(component_betas_file)
@@ -593,7 +585,6 @@ def comp_figures(component_table, mixing, io_generator, png_cmap):
 
     # Get repetition time from reference image
     tr = _get_tr(io_generator)
-    sample_mask = _get_sample_mask(io_generator)
 
     for compnum in component_table.index.values:
         component_img = nb.Nifti1Image(

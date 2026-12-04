@@ -510,6 +510,28 @@ class TestT2smap:
                 exclude="0:2",
             )
 
+    def test_t2smap_uncensored_rerun_removes_censoring_files(self, tmp_path):
+        """Rerunning without censoring does not leave the earlier run's censoring files."""
+        data_dir = get_test_data_path()
+        data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
+        out_dir = str(tmp_path / "out")
+        censoring_files = [
+            op.join(out_dir, f"desc-censoring_timeseries.{ext}") for ext in ("tsv", "json")
+        ]
+        workflows.t2smap_workflow(data, [14.5, 38.5, 62.5], out_dir=out_dir, exclude="2,4")
+        assert all(op.isfile(fname) for fname in censoring_files)
+
+        # Without overwrite, nothing is removed
+        with pytest.raises(RuntimeError, match="does not apply to this run"):
+            workflows.t2smap_workflow(data, [14.5, 38.5, 62.5], out_dir=out_dir)
+
+        assert all(op.isfile(fname) for fname in censoring_files)
+
+        workflows.t2smap_workflow(data, [14.5, 38.5, 62.5], out_dir=out_dir, overwrite=True)
+        assert not any(op.exists(fname) for fname in censoring_files)
+        confounds = pd.read_table(op.join(out_dir, "desc-confounds_timeseries.tsv"))
+        assert confounds.filter(like="censored_volume_").empty
+
     def test_t2smap_censoring_table_msec_tr(self, tmp_path):
         """The censoring table's times are in seconds even if the header uses msec."""
         data_dir = get_test_data_path()

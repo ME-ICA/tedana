@@ -485,9 +485,8 @@ def get_spectrum(data: np.array, tr: float = 1.0, sample_mask=None):
     if sample_mask is None or sample_mask.all():
         # adapted from @dangom
         power_spectrum = np.abs(np.fft.rfft(data)) ** 2
-        freqs = np.fft.rfftfreq(power_spectrum.size * 2 - 1, tr)
-        idx = np.argsort(freqs)
-        return power_spectrum[idx], freqs[idx]
+        freqs = np.fft.rfftfreq(len(data), tr)
+        return power_spectrum, freqs
 
     power_spectrum, freqs = lomb_scargle_power(np.asarray(data)[:, None], tr, sample_mask)
     return power_spectrum[:, 0], freqs

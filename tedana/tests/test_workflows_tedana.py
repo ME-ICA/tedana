@@ -4,12 +4,36 @@ import warnings
 
 import nibabel as nb
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.exceptions import ConvergenceWarning
 
 from tedana.decomposition import ica
+from tedana.metrics.external import RegressError
 from tedana.selection.component_selector import ComponentSelector
 from tedana.workflows import tedana_workflow
+from tedana.workflows.ica_reclassify import ica_reclassify_workflow
+
+TES = [15.0, 30.0, 45.0]
+
+
+def _write_synthetic_data(tmp_path, n_vols=30):
+    """Write small three-echo data and a mask, and return their paths."""
+    rng = np.random.default_rng(0)
+    shape = (8, 8, 8)
+    s0 = 1000 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    r2s = (1 / 40) * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    files = []
+    for i_echo, te in enumerate(TES):
+        data = s0 * np.exp(-te * r2s) + rng.normal(size=(*shape, n_vols))
+        img = nb.Nifti1Image(data.astype(np.float32), np.eye(4))
+        img.header.set_zooms((3, 3, 3, 2))
+        files.append(str(tmp_path / f"echo-{i_echo + 1}.nii.gz"))
+        img.to_filename(files[-1])
+
+    mask_file = str(tmp_path / "mask.nii.gz")
+    nb.Nifti1Image(np.ones(shape, dtype=np.uint8), img.affine).to_filename(mask_file)
+    return files, mask_file
 
 
 @pytest.mark.parametrize(
@@ -44,26 +68,10 @@ def test_tedana_workflow_restarts_without_bold(tmp_path, monkeypatch, maxrestart
     monkeypatch.setattr(ica, "FastICA", FakeFastICA)
     monkeypatch.setattr(ComponentSelector, "n_likely_bold_comps_", 0)
 
-    rng = np.random.default_rng(0)
-    shape = (8, 8, 8)
-    n_vols = 30
-    tes = [15.0, 30.0, 45.0]
-    s0 = 1000 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
-    r2s = (1 / 40) * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
-    files = []
-    for i_echo, te in enumerate(tes):
-        data = s0 * np.exp(-te * r2s) + rng.normal(size=(*shape, n_vols))
-        img = nb.Nifti1Image(data.astype(np.float32), np.eye(4))
-        img.header.set_zooms((3, 3, 3, 2))
-        files.append(str(tmp_path / f"echo-{i_echo + 1}.nii.gz"))
-        img.to_filename(files[-1])
-
-    mask_file = str(tmp_path / "mask.nii.gz")
-    nb.Nifti1Image(np.ones(shape, dtype=np.uint8), img.affine).to_filename(mask_file)
-
+    files, mask_file = _write_synthetic_data(tmp_path)
     tedana_workflow(
         files,
-        tes,
+        TES,
         out_dir=str(tmp_path / "out"),
         mask=mask_file,
         tedpca=5,
@@ -73,3 +81,99 @@ def test_tedana_workflow_restarts_without_bold(tmp_path, monkeypatch, maxrestart
     )
 
     assert seeds == list(range(42, 42 + maxrestart + 1))
+
+
+def _censoring_reported(out_dir):
+    """Check whether each part of a run's outputs describes the run as censored."""
+    return {
+        "table": (out_dir / "desc-censoring_timeseries.tsv").exists(),
+        "sidecar": (out_dir / "desc-censoring_timeseries.json").exists(),
+        "summary card": "Temporal censoring" in (out_dir / "tedana_report.html").read_text(),
+        "carpet plot": (
+            "volumes censored" in (out_dir / "figures" / "carpet_optcom.svg").read_text()
+        ),
+    }
+
+
+def test_tedana_workflow_uncensored_rerun(tmp_path):
+    """An uncensored rerun in the same directory does not report the old censoring."""
+    files, mask_file = _write_synthetic_data(tmp_path)
+    out_dir = tmp_path / "out"
+    reclassify_dir = tmp_path / "reclassify"
+    for exclude, overwrite in (("3,4,20", False), (None, True)):
+        tedana_workflow(
+            files,
+            TES,
+            out_dir=str(out_dir),
+            mask=mask_file,
+            tedpca=5,
+            maxrestart=0,
+            exclude=exclude,
+            overwrite=overwrite,
+        )
+        reported = _censoring_reported(out_dir)
+        assert set(reported.values()) == {exclude is not None}, reported
+        assert ("were censored" in (out_dir / "report.txt").read_text()) == (exclude is not None)
+
+        # Reclassification follows the run that it starts from
+        ica_reclassify_workflow(
+            str(out_dir / "desc-tedana_registry.json"),
+            accept=[0],
+            out_dir=str(reclassify_dir),
+            overwrite=overwrite,
+        )
+        reported = _censoring_reported(reclassify_dir)
+        assert set(reported.values()) == {exclude is not None}, reported
+
+
+def test_tedana_workflow_censoring_methods_text(tmp_path):
+    """The report says where the censored rows of the mixing matrix came from."""
+    files, mask_file = _write_synthetic_data(tmp_path)
+    kwargs = {
+        "mask": mask_file,
+        "tedpca": 5,
+        "maxrestart": 0,
+        "exclude": "3,4,20",
+        "no_reports": True,
+    }
+    tedana_workflow(files, TES, out_dir=str(tmp_path / "ica"), **kwargs)
+    mixing_file = str(tmp_path / "ica" / "desc-ICA_mixing.tsv")
+    tedana_workflow(
+        files,
+        TES,
+        out_dir=str(tmp_path / "mix"),
+        mixing_file=mixing_file,
+        **kwargs,
+    )
+
+    estimated = "were estimated by regressing those volumes onto the component maps"
+    supplied = "were taken from the user-supplied mixing matrix"
+    reports = {label: (tmp_path / label / "report.txt").read_text() for label in ("ica", "mix")}
+    assert estimated in reports["ica"]
+    assert supplied not in reports["ica"]
+    assert supplied in reports["mix"]
+    assert estimated not in reports["mix"]
+
+
+def test_tedana_workflow_regressor_constant_after_censoring(tmp_path):
+    """A task regressor that is only nonzero at censored volumes fails before the T2* fit."""
+    files, mask_file = _write_synthetic_data(tmp_path)
+    rng = np.random.default_rng(0)
+    regressors = pd.DataFrame({"motion": rng.standard_normal(30), "task": np.zeros(30)})
+    regressors.loc[[3, 4], "task"] = 1
+    regressors_file = str(tmp_path / "regressors.tsv")
+    regressors.to_csv(regressors_file, sep="\t", index=False)
+    out_dir = tmp_path / "out"
+    with pytest.raises(RegressError, match=r"\['task'\]"):
+        tedana_workflow(
+            files,
+            TES,
+            out_dir=str(out_dir),
+            mask=mask_file,
+            tedpca=5,
+            tree="demo_external_regressors_single_model",
+            external_regressors=regressors_file,
+            exclude="3,4,20",
+        )
+
+    assert not (out_dir / "T2starmap.nii.gz").exists()

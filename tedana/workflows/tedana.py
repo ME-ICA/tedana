@@ -823,6 +823,7 @@ def tedana_workflow(
                 external_regressor_config=selector.tree["external_regressor_config"],
                 n_vols=data_cat.shape[2],
                 dummy_scans=dummy_scans,
+                sample_mask=fit_sample_mask,
             )
         )
 
@@ -860,9 +861,7 @@ def tedana_workflow(
         RepLGR.info(
             f"{n_vols - n_retained} of {n_vols} volumes were censored. Censored volumes were "
             "excluded from mask generation, T2*/S0 estimation, PCA, ICA, component metrics, "
-            "and the estimation of denoising coefficients. Component time series at "
-            "censored volumes were estimated by regressing those volumes onto the "
-            "component maps estimated from the retained volumes."
+            "and the estimation of denoising coefficients."
         )
         io_generator.save_file(
             utils.make_censoring_table(sample_mask, dummy_scans=dummy_scans, tr=img_t_r),
@@ -895,6 +894,10 @@ def tedana_workflow(
     else:
         n_retained = n_vols
         data_cat_fit = data_cat
+        censoring_metadata = None
+        # An earlier run in this directory may have been censored
+        io_generator.remove_stale_file("censoring tsv")
+        io_generator.remove_stale_file("censoring json")
 
     if mixing_file is not None and op.isfile(mixing_file):
         mixing_file = op.abspath(mixing_file)
@@ -1191,6 +1194,10 @@ def tedana_workflow(
                 sample_mask,
             )
             censoring_metadata.update(projection_diagnostics)
+            RepLGR.info(
+                "Component time series at censored volumes were estimated by regressing "
+                "those volumes onto the component maps estimated from the retained volumes."
+            )
         else:
             # Keep the user's censored rows, with the same sign flips as the retained rows
             optimal_sign = component_table["optimal sign"].to_numpy()
@@ -1199,6 +1206,10 @@ def tedana_workflow(
             censoring_metadata["ProjectionMethod"] = (
                 "Censored rows of the mixing matrix were taken from the user-supplied "
                 "mixing matrix (with the same sign flips as the retained rows)."
+            )
+            RepLGR.info(
+                "Component time series at censored volumes were taken from the "
+                "user-supplied mixing matrix."
             )
 
         io_generator.save_file(censoring_metadata, "censoring json")
@@ -1398,12 +1409,14 @@ def tedana_workflow(
             mask=mask_denoise_img,
             io_generator=io_generator,
             gscontrol=gscontrol,
+            sample_mask=fit_sample_mask,
         )
         reporting.static_figures.comp_figures(
             component_table=component_table,
             mixing=mixing_orig,
             io_generator=io_generator,
             png_cmap=png_cmap,
+            sample_mask=fit_sample_mask,
         )
         reporting.static_figures.plot_t2star_and_s0(
             io_generator=io_generator,
@@ -1480,7 +1493,12 @@ def tedana_workflow(
             io_generator.add_dict_to_file(corr_metadata, "ICA metrics json")
 
         LGR.info("Generating dynamic report")
-        reporting.generate_report(io_generator, cluster_labels, similarity_t_sne)
+        reporting.generate_report(
+            io_generator,
+            cluster_labels,
+            similarity_t_sne,
+            censoring_metadata=censoring_metadata,
+        )
 
     # Generate Rica launcher script
     rica.setup_rica_report(out_dir)

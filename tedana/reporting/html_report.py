@@ -603,13 +603,21 @@ def _generate_qc_card(
     return sections
 
 
-def generate_report(io_generator: OutputGenerator, cluster_labels, similarity_t_sne) -> None:
+def generate_report(
+    io_generator: OutputGenerator,
+    cluster_labels,
+    similarity_t_sne,
+    censoring_metadata=None,
+) -> None:
     """Generate an HTML report.
 
     Parameters
     ----------
     io_generator : :obj:`tedana.io.OutputGenerator`
         io_generator object for this workflow's output
+    censoring_metadata : :obj:`dict` or None, optional
+        Contents of this run's censoring JSON sidecar, for the summary card.
+        Default is None (nothing censored).
 
     Notes
     -----
@@ -773,12 +781,6 @@ def generate_report(io_generator: OutputGenerator, cluster_labels, similarity_t_
         if nodes is not None:
             tree_node_count = len(nodes)
 
-    # Read the censoring summary, if the run was censored.
-    censoring_dict = None
-    censoring_path = io_generator.get_name("censoring json")
-    if os.path.exists(censoring_path):
-        censoring_dict = load_json(censoring_path)
-
     qc_card = _generate_qc_card(
         component_table=component_table,
         cross_comp_metrics_dict=cross_comp_metrics_dict,
@@ -788,7 +790,7 @@ def generate_report(io_generator: OutputGenerator, cluster_labels, similarity_t_
         n_vols=n_vols,
         n_comps=n_comps,
         tree_node_count=tree_node_count,
-        censoring_dict=censoring_dict,
+        censoring_dict=censoring_metadata,
     )
 
     body = _update_template_bokeh(

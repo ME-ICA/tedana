@@ -29,6 +29,7 @@ def load_validate_external_regressors(
     external_regressor_config: Dict,
     n_vols: int,
     dummy_scans: int,
+    sample_mask: Optional[npt.NDArray] = None,
 ) -> Tuple[pd.DataFrame, Dict]:
     """Load and validate external regressors and descriptors in dictionary.
 
@@ -42,6 +43,9 @@ def load_validate_external_regressors(
         Number of timepoints in the fMRI time series.
     dummy_scans: :obj:`int`
         Number of dummy scans in the fMRI time series.
+    sample_mask : (T,) array_like of bool or None, optional
+        Volumes used in the fits (True = retained, False = censored).
+        Default is None (all volumes retained).
 
     Returns
     -------
@@ -63,6 +67,12 @@ def load_validate_external_regressors(
         external_regressor_config=external_regressor_config,
         n_vols=n_vols,
         dummy_scans=dummy_scans,
+    )
+
+    check_regressors_vary(
+        external_regressors,
+        external_regressor_config,
+        sample_mask=sample_mask,
     )
 
     return external_regressors, external_regressor_config
@@ -238,6 +248,64 @@ def validate_extern_regress(
         raise RegressError(err_msg)
 
     return external_regressors, external_regressor_config
+
+
+def check_regressors_vary(
+    external_regressors: pd.DataFrame,
+    external_regressor_config: List[Dict],
+    sample_mask: Optional[npt.NDArray] = None,
+) -> None:
+    """Raise an error if an F-test model has regressors that cannot be estimated.
+
+    The F-test models z-score each regressor, which is undefined for a regressor that is
+    constant across the volumes being fit. Censoring can cause this; for example,
+    when a task regressor is only nonzero during censored volumes.
+
+    Parameters
+    ----------
+    external_regressors : (T x R) :obj:`pandas.DataFrame`
+        One labelled regressor per column and one row per post-dummy volume.
+    external_regressor_config : :obj:`list[dict]`
+        Validated information describing each external regressor model.
+    sample_mask : (T,) array_like of bool or None, optional
+        Volumes used in the fits (True = retained, False = censored).
+        Default is None (all volumes retained).
+
+    Raises
+    ------
+    RegressError
+        If any regressor in an F-test model is constant across the retained volumes.
+    """
+    retained = external_regressors
+    description = "all volumes"
+    advice = "Remove them from the external regressors file or the decision tree's model."
+    if sample_mask is not None:
+        retained = external_regressors.iloc[np.flatnonzero(sample_mask)]
+        description = "the volumes retained after censoring"
+        advice += " Alternatively, censor fewer volumes."
+
+    err_msg = ""
+    for config in external_regressor_config:
+        if config["statistic"].lower() != "f":
+            continue
+
+        constant = []
+        for name in config["regressors"]:
+            # Use the same calculation as the model, so near-constant values are also caught
+            with np.errstate(divide="ignore", invalid="ignore"):
+                zscored = stats.zscore(retained[name].to_numpy(dtype=float))
+
+            if not np.all(np.isfinite(zscored)):
+                constant.append(name)
+
+        if constant:
+            err_msg += (
+                f"External regressors in the '{config['regress_ID']}' model are constant across "
+                f"{description}, so their effects cannot be estimated: {constant}. {advice}\n"
+            )
+
+    if err_msg:
+        raise RegressError(err_msg)
 
 
 def fit_regressors(

@@ -441,6 +441,69 @@ def test_load_validate_external_regressors_smoke():
     )
 
 
+def _single_f_model_config(statistic="F"):
+    """Make a config with one model that uses every regressor."""
+    return [
+        {
+            "regress_ID": "nuisance",
+            "detrend": True,
+            "statistic": statistic,
+            "regressors": ["^.*$"],
+        }
+    ]
+
+
+def test_load_validate_external_regressors_constant_after_censoring(tmp_path):
+    """F-test regressors that only vary at censored volumes raise an informative error."""
+    n_vols, dummy_scans = 40, 2
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[10, 11]] = False
+    rng = np.random.default_rng(0)
+    regressors = pd.DataFrame(
+        {
+            "motion": rng.standard_normal(n_vols + dummy_scans),
+            "task": np.zeros(n_vols + dummy_scans),
+        }
+    )
+    # The only event is during the censored volumes
+    regressors.loc[[10 + dummy_scans, 11 + dummy_scans], "task"] = 1
+    fname = str(tmp_path / "regressors.tsv")
+    regressors.to_csv(fname, sep="\t", index=False)
+
+    def _load(statistic="F", sample_mask=None):
+        return external.load_validate_external_regressors(
+            external_regressors=fname,
+            external_regressor_config=_single_f_model_config(statistic),
+            n_vols=n_vols,
+            dummy_scans=dummy_scans,
+            sample_mask=sample_mask,
+        )
+
+    with pytest.raises(
+        external.RegressError,
+        match=r"'nuisance' model are constant across the volumes retained.*\['task'\]",
+    ):
+        _load(sample_mask=sample_mask)
+
+    # The same regressors are valid without censoring, or if part of the event is retained
+    _load()
+    sample_mask[11] = True
+    _load(sample_mask=sample_mask)
+
+    # Correlation-based models do not need every regressor to vary
+    sample_mask[11] = False
+    _load(statistic="max_RP_corr", sample_mask=sample_mask)
+
+
+def test_check_regressors_vary_without_censoring():
+    """Constant regressors are also identified when nothing is censored."""
+    regressors = pd.DataFrame({"motion": np.arange(10.0), "flat": np.full(10, 0.1)})
+    config = _single_f_model_config()
+    config[0]["regressors"] = ["flat", "motion"]
+    with pytest.raises(external.RegressError, match=r"constant across all volumes.*\['flat'\]"):
+        external.check_regressors_vary(regressors, config)
+
+
 # fit_regressors
 # --------------
 

@@ -518,6 +518,9 @@ def t2smap_workflow(
         )
     else:
         data_without_excluded_vols = data_cat.copy()
+        # An earlier run in this directory may have been censored
+        io_generator.remove_stale_file("censoring tsv")
+        io_generator.remove_stale_file("censoring json")
 
     # Create an adaptive mask with at least 1 good echo, for denoising
     mask_denoise, masksum_denoise = utils.make_adaptive_mask(

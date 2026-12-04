@@ -397,6 +397,34 @@ class OutputGenerator:
         deblanked = data.replace("", np.nan).infer_objects(copy=False)
         deblanked.to_csv(name, sep="\t", lineterminator="\n", na_rep="n/a", index=False)
 
+    def remove_stale_file(self, description):
+        """Remove a file that an earlier run wrote, but that does not apply to this run.
+
+        Parameters
+        ----------
+        description : str
+            Description of the file, used to determine the appropriate filename from
+            ``self.config``.
+
+        Raises
+        ------
+        RuntimeError
+            If the file exists and overwriting is not allowed.
+        """
+        name = self.get_name(description)
+        if not op.exists(name):
+            return
+
+        if not self.overwrite:
+            raise RuntimeError(
+                f"File {name} exists from an earlier run, but does not apply to this run. "
+                "In order to allow it to be removed, please use the --overwrite option in the "
+                "command line or the overwrite parameter in the Python API."
+            )
+
+        LGR.info(f"Removing file from an earlier run: {name}")
+        os.remove(name)
+
     def add_df_to_file(self, data, description, **kwargs):
         """Add a DataFrame to a tsv file, which may or may not exist.
 

@@ -131,6 +131,8 @@ The Legendre detrending basis is built on the full time grid and then subset,
 and the ``max_rp_corr`` metric computes the regressors' derivatives and time shifts on the full grid
 before dropping censored volumes, so these follow the volumes' true acquisition times.
 The external regressor correlations shown in the report also use the retained volumes only.
+A regressor in an F-test model must still vary across the retained volumes.
+For example, tedana raises an error if a task regressor is only nonzero at censored volumes.
 The report also plots each external regressor's time series, with the censored volumes shaded gray.
 
 Every ``--tedpca`` option works with censoring, and is fit on the retained volumes only.

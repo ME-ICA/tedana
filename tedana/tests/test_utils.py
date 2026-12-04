@@ -322,6 +322,23 @@ def test_smoke_get_spectrum():
     assert freqs is not None
 
 
+@pytest.mark.parametrize("n_vols", [99, 100])
+def test_get_spectrum_frequencies(n_vols):
+    """The frequencies match the series length, whether it is even or odd."""
+    tr = 2.0
+    # A sinusoid at one of the FFT's frequencies: 20 cycles in the run
+    freq = 20 / (n_vols * tr)
+    data = np.sin(2 * np.pi * freq * np.arange(n_vols) * tr)
+
+    spectrum, freqs = utils.get_spectrum(data, tr)
+    np.testing.assert_allclose(freqs, np.fft.rfftfreq(n_vols, tr))
+    np.testing.assert_allclose(spectrum, np.abs(np.fft.rfft(data)) ** 2)
+    assert freqs[np.argmax(spectrum)] == pytest.approx(freq)
+
+    # The Lomb-Scargle grid used with censoring is the same, without the zero frequency
+    np.testing.assert_allclose(utils.lomb_scargle_frequencies(n_vols, tr), freqs[1:])
+
+
 def test_smoke_threshold_map():
     """Ensure that threshold_map returns reasonable objects with random inputs.
 
