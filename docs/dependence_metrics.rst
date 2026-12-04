@@ -180,6 +180,44 @@ though there is no reason to believe that ME-fMRI components would have differen
 frequency characteristics than single-echo components.
 
 
+edge_t
+======
+:func:`tedana.metrics.spatial.calculate_edge_t`
+
+Edge enrichment measures how much of a component's spatial map lies at the outer edge of
+the brain, an area where head-motion artifacts are common.
+It follows the edge features of FIX :footcite:p:`salimi2014automatic` and the
+"edge fraction" of ICA-AROMA :footcite:p:`pruim2015ica`.
+
+Each voxel's squared standardized parameter estimate is divided by the voxel's residual
+variance after all components have been fit, which makes it proportional to a squared
+t-statistic from ordinary least squares (i.e., without modeling autocorrelation).
+``edge_t`` is the share of this squared-t energy in the rim
+(voxels that share a face with a voxel outside the mask)
+divided by the rim's share of voxels.
+Unlike the other component metrics, ``edge_t`` is calculated over all voxels with good data
+in at least the first echo, which is the mask used for denoising.
+The mask used for the other metrics requires good data in at least three echoes,
+which leaves out much of the edge of the brain.
+
+The rim is the outer layer of this denoising mask, not of the brain mask given to the
+workflow, because a brain mask can extend past the usable signal.
+As a result, voxels next to holes from signal dropout also count as edges,
+as do voxels at the edge of the field of view.
+
+Scaling by the residual variance is what gives ``edge_t`` a stable reference:
+maps without spatial structure have values near 1.
+Without the scaling, such maps fall well below 1,
+because the components explain most of the variance at the edge of the brain.
+Most real components exceed 1, though,
+so the noise reference does not by itself define a classification threshold.
+Any decision-tree threshold based on this metric must be considered experimental.
+
+The noise reference also requires enough residual degrees of freedom.
+``edge_t`` is not calculated (all values are missing) when the number of volumes, minus one,
+exceeds the rank of the mixing matrix by fewer than 10.
+
+
 max_rp_corr
 ===========
 :func:`tedana.metrics.external.calculate_max_rp_corr`
@@ -200,7 +238,8 @@ association between the component and at least one expanded regressor.
 This metric is taken from ICA-AROMA :footcite:p:`pruim2015ica`,
 but the corresponding classification step cannot be reproduced within tedana,
 as ICA-AROMA combines this metric with its "edge fraction" metric,
-which has not been implemented in tedana.
+which tedana does not implement.
+``edge_t`` is a related, but not equivalent, measure of edge concentration.
 As such, any decision-tree thresholds based on this metric must be considered experimental.
 
 

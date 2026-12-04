@@ -80,6 +80,11 @@
             "mixing",
             "tr"
         ],
+        "edge_t": [
+            "data_optcom",
+            "mixing",
+            "mask"
+        ],
         "map FT2": [
             "mixing",
             "tes",

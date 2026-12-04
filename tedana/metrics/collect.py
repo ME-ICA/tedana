@@ -8,9 +8,10 @@ import nibabel as nb
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from nilearn.masking import unmask
 
 from tedana import io, utils
-from tedana.metrics import dependence, external
+from tedana.metrics import dependence, external, spatial
 from tedana.metrics._utils import (
     dependency_resolver,
     determine_signs,
@@ -54,10 +55,12 @@ def generate_metrics(
     adaptive_mask : (Mb) array_like
         Array where each value indicates the number of echoes with good signal
         for that voxel.
-        This mask may be thresholded; for example, with values less than 3 set to 0.
-        For more information on thresholding, see `make_adaptive_mask`.
+        Most metrics are calculated over voxels with at least 3 good echoes.
+        ``edge_t`` is calculated over voxels with at least 1 good echo.
     tes : list
         List of echo times associated with `data_cat`, in seconds
+    mask_img : img_like
+        Mask defining the `Mb` samples in `data_cat`, `data_optcom`, and `adaptive_mask`.
     n_independent_echos : int
         Number of independent echoes to use in goodness of fit metrics (fstat).
         Primarily used for EPTI acquisitions.
@@ -128,6 +131,10 @@ def generate_metrics(
             "match."
         )
 
+    # Most metrics are limited to voxels with good data in at least three echoes
+    mask_clf = adaptive_mask >= 3
+    mask_clf_img = unmask(mask_clf, mask_img)
+
     # Ensure that echo times are in an array, rather than a list
     tes = np.asarray(tes)
 
@@ -160,7 +167,7 @@ def generate_metrics(
     if "map weight" in required_metrics:
         LGR.info("Calculating standardized parameter estimate maps for optimally combined data")
         metric_maps["map weight"] = dependence.calculate_weights(
-            data_optcom=data_optcom,
+            data_optcom=data_optcom[mask_clf, :],
             mixing=mixing,
         )
         signs = determine_signs(metric_maps["map weight"], axis=0)
@@ -172,18 +179,18 @@ def generate_metrics(
             io_generator.save_file(
                 metric_maps["map weight"] ** 2,
                 f"{label} component weights img",
-                mask=mask_img,
+                mask=mask_clf_img,
             )
 
     if "map optcom betas" in required_metrics:
         LGR.info("Calculating unstandardized parameter estimate maps for optimally combined data")
         metric_maps["map optcom betas"] = dependence.calculate_betas(
-            data=data_optcom,
+            data=data_optcom[mask_clf, :],
             mixing=mixing,
         )
         if io_generator.verbose:
             metric_maps["map echo betas"] = dependence.calculate_betas(
-                data=data_cat,
+                data=data_cat[mask_clf, ...],
                 mixing=mixing,
             )
 
@@ -191,7 +198,7 @@ def generate_metrics(
         LGR.info("Calculating percent signal change maps")
         # used in kundu v3.2 tree
         metric_maps["map percent signal change"] = dependence.calculate_psc(
-            data_optcom=data_optcom,
+            data_optcom=data_optcom[mask_clf, :],
             optcom_betas=metric_maps["map optcom betas"],
         )
 
@@ -203,16 +210,16 @@ def generate_metrics(
         # This works around the fragility of z-statistics when there are many components and
         # few degrees of freedom.
         metric_maps["map univariate Z statistics"] = voxelwise_univariate_zstats(
-            data=data_optcom,
+            data=data_optcom[mask_clf, :],
             mixing=mixing,
         )
 
     if ("map FT2" in required_metrics) or ("map FS0" in required_metrics):
         LGR.info("Calculating F-statistic maps")
         m_t2, m_s0, p_m_t2, p_m_s0 = dependence.calculate_f_maps(
-            data_cat=data_cat,
+            data_cat=data_cat[mask_clf, ...],
             mixing=mixing,
-            adaptive_mask=adaptive_mask,
+            adaptive_mask=adaptive_mask[mask_clf],
             tes=tes,
             n_independent_echos=n_independent_echos,
         )
@@ -225,19 +232,19 @@ def generate_metrics(
             io_generator.save_file(
                 metric_maps["map FT2"],
                 f"{label} component F-T2 img",
-                mask=mask_img,
+                mask=mask_clf_img,
             )
             io_generator.save_file(
                 metric_maps["map FS0"],
                 f"{label} component F-S0 img",
-                mask=mask_img,
+                mask=mask_clf_img,
             )
 
     if "map weight clusterized" in required_metrics:
         LGR.info("Thresholding standardized parameter estimate maps")
         metric_maps["map weight clusterized"] = dependence.threshold_map(
             maps=metric_maps["map weight"],
-            mask_img=mask_img,
+            mask_img=mask_clf_img,
             proportion_threshold=proportion_threshold,
         )
 
@@ -245,7 +252,7 @@ def generate_metrics(
         LGR.info("Thresholding T2* F-statistic maps")
         metric_maps["map FT2 clusterized"] = dependence.threshold_map(
             maps=metric_maps["map FT2"],
-            mask_img=mask_img,
+            mask_img=mask_clf_img,
             value_threshold=f_thresh,
         )
 
@@ -253,7 +260,7 @@ def generate_metrics(
         LGR.info("Thresholding S0 F-statistic maps")
         metric_maps["map FS0 clusterized"] = dependence.threshold_map(
             maps=metric_maps["map FS0"],
-            mask_img=mask_img,
+            mask_img=mask_clf_img,
             value_threshold=f_thresh,
         )
 
@@ -276,7 +283,7 @@ def generate_metrics(
         metric_maps["map beta T2 clusterized"] = dependence.threshold_to_match(
             maps=metric_maps["map optcom betas"],
             n_sig_voxels=component_table["countsigFT2"],
-            mask_img=mask_img,
+            mask_img=mask_clf_img,
         )
 
     if "map beta S0 clusterized" in required_metrics:
@@ -284,7 +291,7 @@ def generate_metrics(
         metric_maps["map beta S0 clusterized"] = dependence.threshold_to_match(
             maps=metric_maps["map optcom betas"],
             n_sig_voxels=component_table["countsigFS0"],
-            mask_img=mask_img,
+            mask_img=mask_clf_img,
         )
 
     # Dependence metrics
@@ -312,20 +319,23 @@ def generate_metrics(
     if "marginal R-squared" in required_metrics:
         LGR.info("Calculating marginal R-squared")
         component_table["marginal R-squared"] = dependence.calculate_marginal_r2(
-            data_optcom=data_optcom,
+            data_optcom=data_optcom[mask_clf, :],
             mixing=mixing,
         )
 
     if "semi-partial R-squared" in required_metrics:
         LGR.info("Calculating semi-partial R-squared")
         component_table["semi-partial R-squared"] = dependence.calculate_semipartial_r2(
-            data_optcom=data_optcom,
+            data_optcom=data_optcom[mask_clf, :],
             mixing=mixing,
         )
 
     if "partial R-squared" in required_metrics:
         LGR.info("Calculating partial R-squared")
-        total_r2 = dependence.calculate_total_r2(data_optcom=data_optcom, mixing=mixing)
+        total_r2 = dependence.calculate_total_r2(
+            data_optcom=data_optcom[mask_clf, :],
+            mixing=mixing,
+        )
         component_table["partial R-squared"] = dependence.calculate_partial_r2(
             semipartial_r2=component_table["semi-partial R-squared"],
             total_r2=total_r2,
@@ -401,6 +411,22 @@ def generate_metrics(
             proportion_threshold=proportion_threshold,
         )
 
+    if "edge_t" in required_metrics:
+        LGR.info("Calculating edge enrichment (edge_t)")
+        RepLGR.info(
+            "Edge enrichment (edge_t) was calculated for each component as the share of the "
+            "component's squared standardized parameter estimates, scaled by each voxel's "
+            "residual variance, in the outer voxel layer of the mask, divided by that layer's "
+            "share of voxels, following the edge features of FIX "
+            "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}."
+        )
+        mask_denoise = adaptive_mask >= 1
+        component_table["edge_t"] = spatial.calculate_edge_t(
+            data_optcom=data_optcom[mask_denoise, :],
+            mixing=mixing,
+            mask_img=unmask(mask_denoise, mask_img),
+        )
+
     # Composite metrics
     if "d_table_score" in required_metrics:
         LGR.info("Calculating decision table score")
@@ -465,7 +491,7 @@ def generate_metrics(
                     echo_betas,
                     f"echo weight {label} map split img",
                     echo=(i_echo + 1),
-                    mask=mask_img,
+                    mask=mask_clf_img,
                 )
 
             if write_t2s0:
@@ -474,7 +500,7 @@ def generate_metrics(
                     echo_pred_t2_maps,
                     f"echo T2 {label} split img",
                     echo=(i_echo + 1),
-                    mask=mask_img,
+                    mask=mask_clf_img,
                 )
 
                 echo_pred_s0_maps = pred_s0_maps[:, i_echo, :]
@@ -482,7 +508,7 @@ def generate_metrics(
                     echo_pred_s0_maps,
                     f"echo S0 {label} split img",
                     echo=(i_echo + 1),
-                    mask=mask_img,
+                    mask=mask_clf_img,
                 )
 
     # Reorder component table columns based on previous tedana versions
@@ -511,6 +537,7 @@ def generate_metrics(
         "varex kappa ratio",
         "d_table_score_scrub",
         "HFC",
+        "edge_t",
         "max_rp_corr",
         "external fit",
         "classification",
@@ -796,6 +823,23 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
                 "spectrum of the component reaches 50 % of its total power above 0.01 Hz. "
                 "Values near 1 indicate a component dominated by high-frequency content "
                 "(likely noise); values near 0 indicate a low-frequency, BOLD-like component."
+            ),
+            "Units": "arbitrary",
+        }
+    if "edge_t" in component_table:
+        metric_metadata["edge_t"] = {
+            "LongName": "Edge enrichment",
+            "Description": (
+                "The share of the component's squared standardized parameter estimates, "
+                "each divided by the voxel's residual variance after fitting all components, "
+                "that falls in the outer voxel layer of the mask, divided by that layer's "
+                "share of voxels. "
+                "The mask includes all voxels with good data in at least the first echo. "
+                "Maps without spatial structure have values near 1. "
+                "Higher values indicate that the component is concentrated at the edge of the "
+                "mask. This is usually the edge of the brain, where motion artifacts are common, "
+                "but it also includes the edges of signal-dropout holes and of the field of view. "
+                "Values are n/a if there are fewer than 10 residual degrees of freedom."
             ),
             "Units": "arbitrary",
         }
