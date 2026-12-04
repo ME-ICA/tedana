@@ -9,7 +9,7 @@ import pytest
 from nilearn.masking import unmask
 
 from tedana import io, utils
-from tedana.metrics import collect, dependence, external
+from tedana.metrics import collect, dependence, external, spatial
 from tedana.metrics._utils import flip_components
 from tedana.tests.test_external_metrics import (
     sample_external_regressor_config,
@@ -85,25 +85,18 @@ def test_smoke_generate_metrics(testdata1):
         dummy_scans=0,
     )
 
-    mask_denoise = testdata1["adaptive_mask"] >= 1
-    mask_clf = testdata1["adaptive_mask"].copy()
-    mask_clf[mask_clf < 3] = 0
-    mask_clf = mask_clf.astype(bool)
-
     component_table, new_mixing = collect.generate_metrics(
-        data_cat=testdata1["data_cat"][mask_clf, ...],
-        data_optcom=testdata1["data_optcom"][mask_clf, :],
+        data_cat=testdata1["data_cat"],
+        data_optcom=testdata1["data_optcom"],
         mixing=testdata1["mixing"],
-        adaptive_mask=testdata1["adaptive_mask"][mask_clf],
-        mask_img=unmask(mask_clf, testdata1["generator"].mask),
+        adaptive_mask=testdata1["adaptive_mask"],
+        mask_img=testdata1["generator"].mask,
         tes=testdata1["tes"],
         io_generator=testdata1["generator"],
         label="ICA",
         external_regressors=external_regressors,
         external_regressor_config=external_regressor_config_expanded,
         metrics=metrics,
-        data_optcom_denoise=testdata1["data_optcom"][mask_denoise, :],
-        mask_denoise_img=unmask(mask_denoise, testdata1["generator"].mask),
     )
     assert np.all(np.isfinite(component_table["edge_t"]))
     assert isinstance(component_table, pd.DataFrame)
@@ -193,19 +186,50 @@ def test_generate_metrics_fails(testdata1):
             metrics=metrics,
         )
 
-    # edge_t needs the data in the denoising mask
-    with pytest.raises(ValueError, match="data_optcom_denoise and mask_denoise_img are required"):
-        component_table, _ = collect.generate_metrics(
-            data_cat=testdata1["data_cat"],
-            data_optcom=testdata1["data_optcom"],
-            mixing=testdata1["mixing"],
-            adaptive_mask=testdata1["adaptive_mask"],
-            mask_img=testdata1["generator"].mask,
-            tes=testdata1["tes"],
-            io_generator=testdata1["generator"],
-            label="ICA",
-            metrics=["edge_t"],
-        )
+
+def test_generate_metrics_masking(testdata1):
+    """Masking is done in generate_metrics: >= 3 echoes for most metrics, >= 1 for edge_t."""
+    adaptive_mask = testdata1["adaptive_mask"].copy()
+    adaptive_mask[:100] = 0
+    adaptive_mask[100:200] = 1
+    mask_img = testdata1["generator"].mask
+    kwargs = {
+        "mixing": testdata1["mixing"],
+        "tes": testdata1["tes"],
+        "io_generator": testdata1["generator"],
+        "label": "ICA",
+    }
+    metrics = ["kappa", "rho", "countnoise", "variance explained", "edge_t"]
+    full, _ = collect.generate_metrics(
+        data_cat=testdata1["data_cat"],
+        data_optcom=testdata1["data_optcom"],
+        adaptive_mask=adaptive_mask,
+        mask_img=mask_img,
+        metrics=metrics,
+        **kwargs,
+    )
+
+    # Data that are already limited to voxels with three good echoes give the same metrics
+    mask_clf = adaptive_mask >= 3
+    masked, _ = collect.generate_metrics(
+        data_cat=testdata1["data_cat"][mask_clf, ...],
+        data_optcom=testdata1["data_optcom"][mask_clf, :],
+        adaptive_mask=adaptive_mask[mask_clf],
+        mask_img=unmask(mask_clf, mask_img),
+        metrics=metrics[:-1],
+        **kwargs,
+    )
+    for metric in metrics[:-1]:
+        assert np.allclose(full[metric], masked[metric])
+
+    # edge_t uses the voxels with at least one good echo
+    mask_denoise = adaptive_mask >= 1
+    edge_t = spatial.calculate_edge_t(
+        data_optcom=testdata1["data_optcom"][mask_denoise, :],
+        mixing=testdata1["mixing"],
+        mask_img=unmask(mask_denoise, mask_img),
+    )
+    assert np.allclose(full["edge_t"], edge_t)
 
 
 def test_smoke_calculate_weights():
