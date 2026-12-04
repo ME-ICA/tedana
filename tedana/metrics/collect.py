@@ -420,17 +420,16 @@ def generate_metrics(
         RepLGR.info(
             "Edge enrichment (edge_t) was calculated for each component as the share of the "
             "component's squared standardized parameter estimates, scaled by each voxel's "
-            "residual variance, in the outer voxel layer of the brain mask, divided by that "
-            "layer's share of voxels, following the edge features of FIX "
+            "residual variance, in the outer voxel layer of the mask, divided by that layer's "
+            "share of voxels, following the edge features of FIX "
             "\\citep{salimi2014automatic} and ICA-AROMA \\citep{pruim2015ica}. "
-            "Unlike the other metrics, edge_t was calculated over all voxels with good data in "
-            "at least the first echo."
+            "Unlike the other metrics, edge_t was calculated over a mask of all voxels with "
+            "good data in at least the first echo."
         )
         component_table["edge_t"] = spatial.calculate_edge_t(
             data_optcom=data_optcom_denoise,
             mixing=mixing,
             mask_img=mask_denoise_img,
-            brain_mask_img=io_generator.mask,
         )
 
     # Composite metrics
@@ -838,9 +837,9 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
             "Description": (
                 "The share of the component's squared standardized parameter estimates, "
                 "each divided by the voxel's residual variance after fitting all components, "
-                "that falls in the outer voxel layer of the brain mask, divided by that "
-                "layer's share of voxels. "
-                "Calculated over all voxels with good data in at least the first echo. "
+                "that falls in the outer voxel layer of the mask, divided by that layer's "
+                "share of voxels. "
+                "The mask includes all voxels with good data in at least the first echo. "
                 "Maps without spatial structure have values near 1. "
                 "Higher values indicate that the component is concentrated at the edge of the "
                 "brain, as is common for motion artifacts."

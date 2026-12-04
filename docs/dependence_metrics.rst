@@ -184,8 +184,8 @@ edge_t
 ======
 :func:`tedana.metrics.spatial.calculate_edge_t`
 
-Edge enrichment measures how much of a component's spatial map lies in the outer voxel
-layer of the brain mask, an area where head-motion artifacts are common.
+Edge enrichment measures how much of a component's spatial map lies at the outer edge of
+the brain, an area where head-motion artifacts are common.
 It follows the edge features of FIX :footcite:p:`salimi2014automatic` and the
 "edge fraction" of ICA-AROMA :footcite:p:`pruim2015ica`.
 
@@ -193,14 +193,16 @@ Each voxel's squared standardized parameter estimate is divided by the voxel's r
 variance after all components have been fit, which makes it proportional to a squared
 t-statistic.
 ``edge_t`` is the share of this squared-t energy in the rim
-(voxels that share a face with a voxel outside the workflow's base brain mask)
+(voxels that share a face with a voxel outside the mask)
 divided by the rim's share of voxels.
-The base mask is used, rather than the adaptive mask,
-so that holes from signal dropout do not count as edges.
 Unlike the other component metrics, ``edge_t`` is calculated over all voxels with good data
 in at least the first echo, which is the mask used for denoising.
 The mask used for the other metrics requires good data in at least three echoes,
 which leaves out much of the edge of the brain.
+
+The rim is the outer layer of this denoising mask, not of the brain mask given to the
+workflow, because a brain mask can extend past the usable signal.
+As a result, voxels next to holes from signal dropout also count as edges.
 
 Scaling by the residual variance is what gives ``edge_t`` a stable reference:
 maps without spatial structure have values near 1.

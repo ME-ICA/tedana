@@ -17,17 +17,17 @@ def _box_mask(shape=(14, 14, 14), pad=1):
 def test_make_rim_mask():
     """The rim is the outer face-connected layer(s) of the mask, including the FOV edge."""
     mask = _box_mask((7, 7, 7))  # 5 x 5 x 5 box
-    rim = spatial.make_rim_mask(brain_mask=mask)
+    rim = spatial.make_rim_mask(mask=mask)
     assert rim.sum() == 5**3 - 3**3
     assert not rim[3, 3, 3]
     assert rim[1, 3, 3]
 
-    rim2 = spatial.make_rim_mask(brain_mask=mask, n_layers=2)
+    rim2 = spatial.make_rim_mask(mask=mask, n_layers=2)
     assert rim2.sum() == 5**3 - 1
 
     # Voxels on the edge of the field of view border the outside
     full = np.ones((5, 5, 5), bool)
-    rim_full = spatial.make_rim_mask(brain_mask=full)
+    rim_full = spatial.make_rim_mask(mask=full)
     assert rim_full.sum() == 5**3 - 3**3
 
 
@@ -36,7 +36,7 @@ def synthetic_data():
     """Simulate data with rim, interior, and global components plus noise."""
     rng = np.random.default_rng(42)
     brain = _box_mask()
-    rim = spatial.make_rim_mask(brain_mask=brain)[brain]
+    rim = spatial.make_rim_mask(mask=brain)[brain]
     n_vox, n_vols = brain.sum(), 200
     maps = np.zeros((n_vox, 3))
     maps[rim, 0] = 1  # rim component
@@ -57,7 +57,6 @@ def test_calculate_edge_t(synthetic_data):
         data_optcom=data,
         mixing=mixing,
         mask_img=img,
-        brain_mask_img=img,
     )
     assert edge_t.shape == (4,)
     assert edge_t[0] > 1.5
@@ -66,54 +65,37 @@ def test_calculate_edge_t(synthetic_data):
     assert 0.7 < edge_t[3] < 1.3
 
 
-def test_calculate_edge_t_smaller_map_mask(synthetic_data):
-    """The rim comes from the brain mask, not from the (smaller) map mask."""
+def test_calculate_edge_t_rim_from_mask(synthetic_data):
+    """The rim is the outer layer of the mask that defines the samples."""
     data, mixing, img = synthetic_data
     brain = np.asanyarray(img.dataobj) > 0
-    # Drop one interior voxel from the map mask (a dropout hole)
-    small = brain.copy()
-    small[7, 7, 7] = False
-    keep = small[brain]
-    small_img = nb.Nifti1Image(small.astype(np.uint8), np.eye(4))
+    # Remove the outer layer, so that the next layer becomes the rim
+    smaller = brain & ~spatial.make_rim_mask(mask=brain)
+    keep = smaller[brain]
+    rim = spatial.make_rim_mask(mask=smaller)[smaller]
+    # Add a component in the new rim
+    source = np.random.default_rng(0).standard_normal(data.shape[1])
+    data_small = data[keep] + np.outer(rim, source)
     edge_t = spatial.calculate_edge_t(
-        data_optcom=data[keep],
-        mixing=mixing,
-        mask_img=small_img,
-        brain_mask_img=img,
+        data_optcom=data_small,
+        mixing=np.column_stack([mixing, source]),
+        mask_img=nb.Nifti1Image(smaller.astype(np.uint8), np.eye(4)),
     )
-    assert edge_t[0] > 1.5
-    assert edge_t[1] < 0.5
+    assert edge_t[4] > 1.5
 
 
 def test_calculate_edge_t_errors(synthetic_data):
-    """Mismatched masks raise errors, and an empty rim returns NaNs."""
+    """A mismatched mask raises an error, and a mask without an interior returns NaNs."""
     data, mixing, img = synthetic_data
-    other_img = nb.Nifti1Image(np.ones((5, 5, 5), np.uint8), np.eye(4))
-    with pytest.raises(ValueError, match="do not match"):
-        spatial.calculate_edge_t(
-            data_optcom=data,
-            mixing=mixing,
-            mask_img=img,
-            brain_mask_img=other_img,
-        )
-
     with pytest.raises(ValueError, match="does not match the number of samples"):
-        spatial.calculate_edge_t(
-            data_optcom=data[:-1],
-            mixing=mixing,
-            mask_img=img,
-            brain_mask_img=img,
-        )
+        spatial.calculate_edge_t(data_optcom=data[:-1], mixing=mixing, mask_img=img)
 
-    # A map mask that holds only interior voxels has no rim samples
+    # Every voxel of a one-voxel-thick shell is in the rim
     brain = np.asanyarray(img.dataobj) > 0
-    interior = brain & ~spatial.make_rim_mask(brain_mask=brain)
-    keep = interior[brain]
-    interior_img = nb.Nifti1Image(interior.astype(np.uint8), np.eye(4))
+    shell = spatial.make_rim_mask(mask=brain)
     edge_t = spatial.calculate_edge_t(
-        data_optcom=data[keep],
+        data_optcom=data[shell[brain]],
         mixing=mixing,
-        mask_img=interior_img,
-        brain_mask_img=img,
+        mask_img=nb.Nifti1Image(shell.astype(np.uint8), np.eye(4)),
     )
     assert np.all(np.isnan(edge_t))
