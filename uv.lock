@@ -2521,6 +2521,7 @@ dependencies = [
     { name = "scipy", version = "1.17.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "seaborn" },
     { name = "setuptools" },
+    { name = "six" },
     { name = "threadpoolctl" },
     { name = "tqdm" },
 ]
@@ -2625,6 +2626,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.15" },
     { name = "seaborn", specifier = ">=0.13.2" },
     { name = "setuptools", specifier = ">=65" },
+    { name = "six", specifier = ">=1.16" },
     { name = "sphinx", marker = "extra == 'all'", specifier = ">=6.2.1" },
     { name = "sphinx", marker = "extra == 'doc'", specifier = ">=6.2.1" },
     { name = "sphinx-argparse", marker = "extra == 'all'" },

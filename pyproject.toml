@@ -35,6 +35,7 @@ dependencies = [
     "scipy>=1.15",
     "seaborn>=0.13.2",
     "setuptools>=65",
+    "six>=1.16",  # imported by pybtex-apa-style, which does not declare it
     "threadpoolctl >=3.2",
     "tqdm>=4.65",
 ]
