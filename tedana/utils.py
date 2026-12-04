@@ -8,6 +8,7 @@ from typing import Union
 
 import numpy as np
 import numpy.typing as npt
+import pandas as pd
 from bokeh import __version__ as bokeh_version
 from mapca import __version__ as mapca_version
 from matplotlib import __version__ as matplotlib_version
@@ -90,7 +91,13 @@ def _resolve_backend(backend):
     return "cuda"
 
 
-def make_adaptive_mask(data, n_independent_echos=None, threshold=1, methods=["dropout"]):
+def make_adaptive_mask(
+    data,
+    n_independent_echos=None,
+    threshold=1,
+    methods=["dropout"],
+    adaptive_mask=None,
+):
     """Make map of `data` specifying longest echo a voxel can be sampled with.
 
     Parameters
@@ -107,6 +114,16 @@ def make_adaptive_mask(data, n_independent_echos=None, threshold=1, methods=["dr
     methods : :obj:`list`, optional
         List of methods to use for adaptive mask generation. Default is ["dropout"].
         Valid methods are "decay", "dropout", and "none".
+        Ignored if ``adaptive_mask`` is provided.
+    adaptive_mask : (Mb,) array_like of int or None, optional
+        A precomputed adaptive mask (e.g., from a previous run of tedana),
+        with one value per sample in the base mask.
+        If provided, it is used in place of the ``methods``, so that the
+        adaptive mask is not eroded further by re-running the
+        data-dependent methods on it.
+        It is only reduced where the data are NaN, zero, negative, or constant over time,
+        as with every adaptive mask.
+        Default is None.
 
     Returns
     -------
@@ -118,7 +135,10 @@ def make_adaptive_mask(data, n_independent_echos=None, threshold=1, methods=["dr
 
     Notes
     -----
-    The adaptive mask can flag "bad" echoes via two methods: dropout and decay.
+    Echoes with NaN, zero, or negative values, or with values that do not change over time,
+    are always considered "bad".
+
+    The adaptive mask can also flag "bad" echoes via two methods: dropout and decay.
     Either or both methods are applied to the mean magnitude across time for each voxel and echo.
 
     Dropout
@@ -166,15 +186,30 @@ def make_adaptive_mask(data, n_independent_echos=None, threshold=1, methods=["dr
     The element-wise minimum value between any selected methods is used to construct the adaptive
     mask.
     """
-    RepLGR.info(
-        f"An adaptive mask was then generated using the {'+'.join(methods)} method(s), "
-        "in which each voxel's value reflects the number of echoes with 'good' data."
-    )
+    n_samples, n_echos, n_vols = data.shape
 
-    if (methods is None) or (len(methods) == 1 and methods[0].lower() == "none"):
+    if adaptive_mask is not None:
+        adaptive_mask = np.asarray(adaptive_mask)
+        if adaptive_mask.shape != (n_samples,):
+            raise ValueError(
+                f"Shape of adaptive mask {adaptive_mask.shape} does not match "
+                f"number of samples in data ({n_samples})."
+            )
+
+        if np.any(adaptive_mask < 0) or np.any(adaptive_mask > n_echos):
+            raise ValueError(
+                f"Adaptive mask values must be between 0 and the number of echoes ({n_echos})."
+            )
+
+        LGR.info("Using user-provided adaptive mask. Adaptive mask methods will not be applied.")
+        RepLGR.info(
+            "A user-provided adaptive mask, in which each voxel's value reflects the number "
+            "of echoes with 'good' data, was used."
+        )
+    elif (methods is None) or (len(methods) == 1 and methods[0].lower() == "none"):
         LGR.warning(
             "No methods provided for adaptive mask generation. "
-            "Only removing voxels with negative or NaN values"
+            "Only removing voxels with negative, NaN, or constant values"
         )
         RepLGR.info(
             "An adaptive mask was then generated that retained echoes with negative or NaN values."
@@ -186,12 +221,16 @@ def make_adaptive_mask(data, n_independent_echos=None, threshold=1, methods=["dr
         )
     assert all([method.lower() in ["decay", "dropout", "none"] for method in methods])
 
-    n_samples, n_echos, _ = data.shape
     adaptive_masks = []
 
     # Generate a base adaptive mask that flags any NaN, zero, or negative values
     bad_data_vals = np.isnan(data) + (data <= 0)
-    good_vox_echoes = 1 - np.any(bad_data_vals, axis=-1).astype(int)
+    bad_vox_echoes = np.any(bad_data_vals, axis=-1)
+    if n_vols > 1:
+        # Also flag constant time series, which would produce NaNs when z-scored
+        bad_vox_echoes |= np.all(data == data[..., :1], axis=-1)
+
+    good_vox_echoes = 1 - bad_vox_echoes.astype(int)
     base_adaptive_mask = np.zeros(n_samples, dtype=int)
     for echo_idx in range(n_echos):
         # For voxels that were in the mask for the immediately previous echo
@@ -202,6 +241,11 @@ def make_adaptive_mask(data, n_independent_echos=None, threshold=1, methods=["dr
         ] = (echo_idx + 1)
 
     adaptive_masks.append(base_adaptive_mask)
+
+    if adaptive_mask is not None:
+        # Use the precomputed adaptive mask instead of the data-dependent methods
+        adaptive_masks.append(adaptive_mask.astype(int))
+        methods = []
 
     if ("dropout" in methods) or ("decay" in methods):
         echo_means = data.mean(axis=-1)  # temporal mean of echos
@@ -879,7 +923,7 @@ def parse_volume_indices(indices_str):
     (for example, '0:5' includes the first [0] through fifth [4] timepoints).
 
     Supports:
-    - None: None
+    - None or an empty string: []
     - Individual indices: '0,5,10'
     - Ranges: '0:5'
     - Mixed: '0,5:10,15,20:25'
@@ -888,10 +932,12 @@ def parse_volume_indices(indices_str):
     - Negative indices: '-1,-2,-3'
     - Open-ended ranges: '0:' or ':5'
     - Ranges with step size: '0:5:2' or '::2'
+    - Empty or reversed ranges: '4:4' or '5:3'
+    - Empty entries: '0,,5' or '0,5,'
 
     Parameters
     ----------
-    indices_str : str
+    indices_str : str or None
         Comma-separated string of indices and ranges
 
     Returns
@@ -899,12 +945,35 @@ def parse_volume_indices(indices_str):
     list of int
         Sorted list of unique volume indices
     """
-    if not indices_str:
+    if indices_str is None or not indices_str.strip():
         return []
+
+    def _parse_index(token):
+        token = token.strip()
+        try:
+            index = int(token)
+        except ValueError:
+            raise ValueError(
+                f"Invalid volume indices string ({indices_str}). '{token}' is not an integer."
+            ) from None
+
+        if index < 0:
+            raise ValueError(
+                f"Invalid volume indices string ({indices_str}). "
+                "Negative indices are not supported."
+            )
+
+        return index
 
     indices = set()
     for item in indices_str.split(","):
         item = item.strip()
+        if item == "":
+            raise ValueError(
+                f"Invalid volume indices string ({indices_str}). "
+                "Empty entries (e.g., from repeated or trailing commas) are not supported."
+            )
+
         if ":" in item:
             # Handle range
             parts = item.split(":")
@@ -913,53 +982,328 @@ def parse_volume_indices(indices_str):
                     f"Invalid volume indices string ({indices_str}). "
                     "Step sizes are not supported."
                 )
-            elif parts[0] == "" or parts[1] == "":
+            elif parts[0].strip() == "" or parts[1].strip() == "":
                 raise ValueError(
                     f"Invalid volume indices string ({indices_str}). "
                     "Open-ended ranges are not supported."
                 )
 
-            start, end = int(parts[0]), int(parts[1])
-
-            # Check for negative indices
-            if start < 0 or end < 0:
+            start, end = _parse_index(parts[0]), _parse_index(parts[1])
+            if end <= start:
                 raise ValueError(
                     f"Invalid volume indices string ({indices_str}). "
-                    "Negative indices are not supported."
+                    f"Range '{item}' is empty; the end of a range must be greater than its start."
                 )
 
             # Range is end-exclusive (like Python lists)
             indices.update(range(start, end))
         else:
-            # Handle single index
-            index = int(item)
-            # Check for negative indices
-            if index < 0:
-                raise ValueError(
-                    f"Invalid volume indices string ({indices_str}). "
-                    "Negative indices are not supported."
-                )
-            indices.add(index)
+            indices.add(_parse_index(item))
 
     return sorted(indices)
 
 
-def load_mask(ref_img, mask=None, t2smap=None):
+def get_sample_mask(n_input_vols, dummy_scans=0, exclude=None):
+    """Build the temporal sample mask from dummy scans and excluded volumes.
+
+    Parameters
+    ----------
+    n_input_vols : :obj:`int`
+        Number of volumes in the input data, *before* dummy scans are removed.
+    dummy_scans : :obj:`int`, optional
+        Number of dummy scans removed from the beginning of the data. Default is 0.
+    exclude : :obj:`str` or None, optional
+        Volume indices to censor, in the format accepted by :func:`parse_volume_indices`.
+        Indices refer to the input volumes, *before* dummy scans are removed.
+        Indices that fall within the dummy scans are ignored, with a warning.
+        Default is None (no censoring).
+
+    Returns
+    -------
+    sample_mask : (T,) :obj:`numpy.ndarray` of bool
+        Mask over the post-dummy volumes (``T = n_input_vols - dummy_scans``).
+        True means the volume is retained for estimation; False means it is censored.
+
+    Notes
+    -----
+    Post-dummy volume ``i`` corresponds to input volume ``i + dummy_scans``.
+    """
+    if n_input_vols < 1:
+        raise ValueError(f"The data must have at least one volume, not {n_input_vols}.")
+
+    if not 0 <= dummy_scans < n_input_vols:
+        raise ValueError(
+            f"The number of dummy scans ({dummy_scans}) must be non-negative and less than "
+            f"the number of volumes in the data ({n_input_vols})."
+        )
+
+    n_vols = n_input_vols - dummy_scans
+    sample_mask = np.ones(n_vols, dtype=bool)
+
+    exclude_idx = np.array(parse_volume_indices(exclude), dtype=int)
+    if exclude_idx.size == 0:
+        return sample_mask
+
+    out_of_bounds = exclude_idx[exclude_idx >= n_input_vols]
+    if out_of_bounds.size > 0:
+        raise ValueError(
+            f"Exclude indices {out_of_bounds.tolist()} are out of bounds. "
+            f"Indices refer to the input volumes (before dummy scans are removed), "
+            f"so they must be between 0 and {n_input_vols - 1}."
+        )
+
+    in_dummies = exclude_idx[exclude_idx < dummy_scans]
+    if in_dummies.size > 0:
+        LGR.warning(
+            f"Exclude indices {in_dummies.tolist()} fall within the {dummy_scans} dummy "
+            "scan(s), which are already removed, so they will be ignored."
+        )
+
+    censored = exclude_idx[exclude_idx >= dummy_scans] - dummy_scans
+    if censored.size == 0:
+        LGR.warning(
+            f"All exclude indices overlap with dummy scans ({dummy_scans}), "
+            "so no volumes will be censored."
+        )
+        return sample_mask
+
+    sample_mask[censored] = False
+    if not sample_mask.any():
+        raise ValueError(
+            "All volumes remaining after dummy scan removal are excluded. "
+            "At least one volume must be retained."
+        )
+
+    return sample_mask
+
+
+def setup_censoring(ref_img, dummy_scans=0, exclude=None):
+    """Build the sample mask and the volume selections that the workflows need for censoring.
+
+    Parameters
+    ----------
+    ref_img : :obj:`nibabel.spatialimages.SpatialImage`
+        Reference image for the input data, *before* dummy scans are removed.
+        Its number of volumes (1 for a 3D image) is the number of input volumes.
+    dummy_scans : :obj:`int`, optional
+        Number of dummy scans removed from the beginning of the data. Default is 0.
+    exclude : :obj:`str` or None, optional
+        Volume indices to censor, in the format accepted by :func:`parse_volume_indices`.
+        Indices refer to the input volumes, *before* dummy scans are removed.
+        Default is None (no censoring).
+
+    Returns
+    -------
+    sample_mask : (T,) :obj:`numpy.ndarray` of bool
+        Mask over the post-dummy volumes, where True means retained.
+        See :func:`get_sample_mask`.
+    retained_input_vols : :obj:`numpy.ndarray` of int or None
+        Indices of the retained volumes in the input data (i.e., counting dummy scans),
+        for building the initial mask from retained volumes only.
+        None if no volume is censored.
+    fit_sample_mask : (T,) :obj:`numpy.ndarray` of bool or None
+        ``sample_mask`` if any volume is censored, otherwise None.
+        Functions that fit models take this, so runs without censoring are unchanged.
+    """
+    n_input_vols = ref_img.shape[3] if ref_img.ndim == 4 else 1
+    sample_mask = get_sample_mask(n_input_vols, dummy_scans=dummy_scans, exclude=exclude)
+    if sample_mask.all():
+        return sample_mask, None, None
+
+    retained_input_vols = np.flatnonzero(sample_mask) + dummy_scans
+    return sample_mask, retained_input_vols, sample_mask
+
+
+def get_tr_seconds(img):
+    """Return an image's repetition time in seconds, using the header's time units.
+
+    Parameters
+    ----------
+    img : :obj:`nibabel.spatialimages.SpatialImage`
+        A 4D image.
+
+    Returns
+    -------
+    tr : :obj:`float` or None
+        Repetition time in seconds, or None if the image is not 4D or the header's TR
+        is not positive. Millisecond and microsecond time units are converted to
+        seconds; seconds and unknown units are used as is.
+    """
+    if img.ndim != 4:
+        return None
+
+    tr = float(img.header.get_zooms()[3])
+    if tr <= 0:
+        return None
+
+    time_unit = None
+    if hasattr(img.header, "get_xyzt_units"):
+        time_unit = img.header.get_xyzt_units()[1]
+
+    if time_unit == "msec":
+        tr /= 1000.0
+    elif time_unit == "usec":
+        tr /= 1_000_000.0
+
+    return tr
+
+
+def _longest_run(values):
+    """Return the length of the longest run of True values in a 1D boolean array."""
+    longest = current = 0
+    for value in values:
+        current = current + 1 if value else 0
+        longest = max(longest, current)
+
+    return longest
+
+
+def make_censoring_table(sample_mask, dummy_scans=0, tr=None):
+    """Build the per-volume censoring table.
+
+    Parameters
+    ----------
+    sample_mask : (T,) array_like of bool
+        Mask over the post-dummy volumes, where True means retained.
+    dummy_scans : :obj:`int`, optional
+        Number of dummy scans removed from the beginning of the data. Default is 0.
+    tr : :obj:`float` or None, optional
+        Repetition time, in seconds. If None, the ``time`` column is all missing.
+
+    Returns
+    -------
+    censoring_table : :obj:`pandas.DataFrame`
+        Table with one row per post-dummy volume and the columns
+        ``volume_index`` (0-based, post-dummy), ``original_volume_index``
+        (0-based, input volume), ``time`` (seconds from the first post-dummy volume),
+        and ``sample_mask`` (1 = retained, 0 = censored).
+    """
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    volume_index = np.arange(sample_mask.size)
+    if tr is None:
+        time = np.full(sample_mask.size, np.nan)
+    else:
+        time = volume_index * float(tr)
+
+    return pd.DataFrame(
+        {
+            "volume_index": volume_index,
+            "original_volume_index": volume_index + dummy_scans,
+            "time": time,
+            "sample_mask": sample_mask.astype(int),
+        }
+    )
+
+
+def get_censoring_metadata(sample_mask, dummy_scans=0, exclude=None):
+    """Build the JSON sidecar for the censoring table.
+
+    Parameters
+    ----------
+    sample_mask : (T,) array_like of bool
+        Mask over the post-dummy volumes, where True means retained.
+    dummy_scans : :obj:`int`, optional
+        Number of dummy scans removed from the beginning of the data. Default is 0.
+    exclude : :obj:`str` or None, optional
+        The volume indices string the user provided.
+
+    Returns
+    -------
+    metadata : :obj:`dict`
+        Column descriptions and a summary of the censoring.
+    """
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    n_vols = sample_mask.size
+    n_censored = int((~sample_mask).sum())
+    return {
+        "volume_index": {
+            "LongName": "Volume index",
+            "Description": "0-based index of the volume after dummy scans are removed.",
+        },
+        "original_volume_index": {
+            "LongName": "Original volume index",
+            "Description": "0-based index of the volume in the input data.",
+        },
+        "time": {
+            "LongName": "Volume onset time",
+            "Description": (
+                "Time of the volume relative to the first volume after dummy scans "
+                "are removed (volume_index multiplied by the repetition time)."
+            ),
+            "Units": "s",
+        },
+        "sample_mask": {
+            "LongName": "Sample mask",
+            "Description": (
+                "Whether the volume was retained for estimation (1) or censored (0). "
+                "Censored volumes are excluded from all model fitting, but remain in "
+                "the output time series to keep the original time axis. "
+                "They must still be excluded from downstream analyses."
+            ),
+            "Levels": {"1": "retained", "0": "censored"},
+        },
+        "ExcludeInput": exclude,
+        "DummyScans": int(dummy_scans),
+        "NumberOfVolumes": int(n_vols),
+        "NumberOfRetainedVolumes": int(n_vols - n_censored),
+        "NumberOfCensoredVolumes": n_censored,
+        "CensoredFraction": n_censored / n_vols,
+        "LongestCensoredRun": _longest_run(~sample_mask),
+    }
+
+
+def _is_adaptive_mask(mask_data):
+    """Determine whether mask data look like an adaptive mask.
+
+    Parameters
+    ----------
+    mask_data : numpy.ndarray
+        Data from a user-provided mask image.
+
+    Returns
+    -------
+    bool
+        True if the positive values in the mask are all integers and at least one is
+        greater than 1.
+    """
+    in_mask_vals = mask_data[mask_data > 0]
+    if in_mask_vals.size == 0 or not np.all(np.isfinite(in_mask_vals)):
+        return False
+
+    return bool(np.all(in_mask_vals == np.round(in_mask_vals)) and in_mask_vals.max() > 1)
+
+
+def load_mask(ref_img, mask=None, t2smap=None, n_echos=None, volumes=None):
     """Load mask from user-defined mask or T2* map.
 
     Parameters
     ----------
     ref_img : nibabel.Nifti1Image
     mask : str or None
+        Path to a mask file.
+        If the mask contains integer values greater than 1, it is treated as an adaptive mask
+        (e.g., one generated by a previous run of tedana), where each voxel's value is the
+        number of echoes with good signal.
+        Otherwise, it is binarized, with positive values indicating voxels in the mask.
     t2smap : str or None
         Path to T2* map file
+    n_echos : int or None, optional
+        Number of echoes in the data. Used to validate adaptive masks. Default is None.
+    volumes : array_like of int or None, optional
+        Indices of the ``ref_img`` volumes to use when the mask is computed with
+        ``compute_epi_mask`` (i.e., when neither ``mask`` nor ``t2smap`` is provided).
+        Used to keep censored volumes out of the mask. Ignored for 3D ``ref_img``.
+        If None, all volumes are used. Default is None.
 
     Returns
     -------
     mask_img : nibabel.Nifti1Image
-        Mask image
+        Binary mask image
     t2s : numpy.ndarray or None
         Masked T2* map data in seconds, or None if no T2* map was provided.
+    adaptive_mask : numpy.ndarray or None
+        Masked adaptive mask values, with one integer value per voxel in ``mask_img``,
+        or None if ``mask`` was not an adaptive mask.
     """
     import nibabel as nb
     from nilearn.masking import apply_mask, compute_epi_mask
@@ -967,14 +1311,33 @@ def load_mask(ref_img, mask=None, t2smap=None):
     from tedana import io
 
     t2s = None
+    adaptive_mask_data = None
+    if mask:
+        # Load and convert user-defined mask to NIfTI1 (e.g., AFNI format)
+        user_mask_img = io._convert_to_nifti1(nb.load(mask), max_dim=3)
+        user_mask_data = user_mask_img.get_fdata()
+        if _is_adaptive_mask(user_mask_data):
+            max_val = int(user_mask_data.max())
+            if n_echos is not None and max_val > n_echos:
+                raise ValueError(
+                    f"The mask file ({mask}) appears to be an adaptive mask, "
+                    f"but its maximum value ({max_val}) is greater than "
+                    f"the number of echoes ({n_echos})."
+                )
+
+            LGR.info(
+                "User-defined mask contains integer values greater than 1. "
+                "Treating it as an adaptive mask."
+            )
+            adaptive_mask_data = np.where(user_mask_data > 0, user_mask_data, 0).astype(np.int16)
+
     if mask and not t2smap:
         # TODO: add affine check
         LGR.info("Using user-defined mask")
         RepLGR.info("A user-defined mask was applied to the data.")
-        mask_img = io._convert_to_nifti1(nb.load(mask), max_dim=3)
         # Convert mask to binary (assuming non-zero values indicate mask inclusion)
-        mask = mask_img.get_fdata() > 0
-        mask_img = nb.Nifti1Image(mask, mask_img.affine, mask_img.header)
+        mask = user_mask_data > 0
+        mask_img = nb.Nifti1Image(mask, user_mask_img.affine, user_mask_img.header)
     elif t2smap and not mask:
         LGR.info("Assuming user-defined T2* map is masked and using it to generate mask")
         t2s_img = io._convert_to_nifti1(nb.load(t2smap), max_dim=3)
@@ -987,12 +1350,10 @@ def load_mask(ref_img, mask=None, t2smap=None):
         LGR.info("Combining user-defined mask and T2* map to generate mask")
         t2s_img = io._convert_to_nifti1(nb.load(t2smap), max_dim=3)
         t2s_loaded = t2s_img.get_fdata()
-        # Load and convert user-defined mask to NIfTI1 (e.g., AFNI format)
-        mask_img = io._convert_to_nifti1(nb.load(mask), max_dim=3)
         # Convert mask to binary (assuming non-zero values indicate mask inclusion)
-        mask = mask_img.get_fdata() > 0
+        mask = user_mask_data > 0
         mask[t2s_loaded == 0] = 0  # reduce mask based on T2* map
-        mask_img = nb.Nifti1Image(mask, mask_img.affine, mask_img.header)
+        mask_img = nb.Nifti1Image(mask, user_mask_img.affine, user_mask_img.header)
         t2s = apply_mask(t2s_img, mask_img)
         t2s = check_t2s_values(t2s)
     else:
@@ -1002,13 +1363,24 @@ def load_mask(ref_img, mask=None, t2smap=None):
             "It is strongly recommended to provide an external mask, "
             "and to visually confirm that mask accurately conforms to data boundaries."
         )
-        mask_img = compute_epi_mask(ref_img)
+        epi_img = ref_img
+        if volumes is not None and ref_img.ndim == 4:
+            from nilearn.image import index_img
+
+            epi_img = index_img(ref_img, np.asarray(volumes, dtype=int))
+
+        mask_img = compute_epi_mask(epi_img)
         RepLGR.info(
             "An initial mask was generated from the first echo using "
             "nilearn's compute_epi_mask function."
         )
 
-    return mask_img, t2s
+    adaptive_mask = None
+    if adaptive_mask_data is not None:
+        adaptive_mask_img = nb.Nifti1Image(adaptive_mask_data, mask_img.affine)
+        adaptive_mask = apply_mask(adaptive_mask_img, mask_img).astype(int)
+
+    return mask_img, t2s, adaptive_mask
 
 
 def _nn_replace(data, failures, phys_coords):

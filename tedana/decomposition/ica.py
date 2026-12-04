@@ -355,7 +355,7 @@ def f_ica(data, n_components, fixed_seed, maxit, maxrestart):
                     f"ICA with random seed {fixed_seed} failed to converge after {ica.n_iter_} "
                     "iterations"
                 )
-                if i_attempt < maxrestart - 1:
+                if i_attempt < maxrestart:
                     fixed_seed += 1
                     LGR.warning(f"Random seed updated to {fixed_seed}")
             else:
