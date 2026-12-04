@@ -246,6 +246,7 @@ def fit_regressors(
     external_regressor_config: List[Dict],
     mixing: npt.NDArray,
     seed: int = 0,
+    tr: Optional[float] = None,
 ) -> pd.DataFrame:
     """Fit regressors to the mixing matrix.
 
@@ -268,6 +269,10 @@ def fit_regressors(
         where `C` is components and `T` is the same as in `data_cat`
     seed : :obj:`int`, optional
         Random seed for external metrics that use random sampling. Default is 0.
+    tr : :obj:`float` or None, optional
+        Repetition time, in seconds. Required when ``"detrend"`` is True for any model in
+        ``external_regressor_config``, because the number of detrending regressors is then
+        based on the scan duration. Default is None.
 
     Returns
     -------
@@ -281,11 +286,13 @@ def fit_regressors(
     # setup and run fit_mixing_to_regressors to add columns to component_table
     for config_idx in range(len(external_regressor_config)):
         regress_id = external_regressor_config[config_idx]["regress_ID"]
-        # If the order of detrending regressors is specified, then pass to
-        # create_legendre_polynomial_basis_set
-        # otherwise the function sets an order for the Legendre polynomials
+        # If the number of detrending regressors is specified, then use it.
+        # If detrend is True, then choose the number from the scan duration.
         if external_regressor_config[config_idx]["detrend"] is True:
-            legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=None)
+            legendre_arr = utils.create_legendre_polynomial_basis_set(
+                n_vols,
+                dtrank=utils.get_legendre_dtrank(n_vols, tr),
+            )
             LGR.info(
                 f"External regressors fit for {regress_id} includes detrending with "
                 f"{legendre_arr.shape[1]} Legendre Polynomial regressors."
