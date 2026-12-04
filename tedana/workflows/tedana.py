@@ -782,6 +782,9 @@ def tedana_workflow(
             "to correct your TR to the value it should be."
         )
 
+    # Use the header's time units, since img_t_r may not be in seconds
+    tr = utils.get_tr_seconds(io_generator.reference_img)
+
     if mixing_file is not None and op.isfile(mixing_file):
         mixing_file = op.abspath(mixing_file)
         # Allow users to re-run on same folder
@@ -871,7 +874,7 @@ def tedana_workflow(
             data_optcom=data_optcom,
             n_echos=n_echos,
             io_generator=io_generator,
-            tr=utils.get_tr_seconds(io_generator.reference_img),
+            tr=tr,
         )
 
     fout = io_generator.save_file(data_optcom, "combined img")
@@ -945,7 +948,7 @@ def tedana_workflow(
                 n_independent_echos=n_independent_echos,
                 io_generator=io_generator,
                 label="ICA",
-                tr=img_t_r,
+                tr=tr,
                 metrics=necessary_metrics,
                 external_regressors=external_regressors,
                 external_regressor_config=selector.tree["external_regressor_config"],
@@ -1009,7 +1012,7 @@ def tedana_workflow(
             n_independent_echos=n_independent_echos,
             io_generator=io_generator,
             label="ICA",
-            tr=img_t_r,
+            tr=tr,
             metrics=necessary_metrics,
             external_regressors=external_regressors,
             external_regressor_config=selector.tree["external_regressor_config"],

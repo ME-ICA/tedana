@@ -313,6 +313,7 @@ API
    threshold_map
    unmask
    load_mask
+   get_legendre_dtrank
    create_legendre_polynomial_basis_set
    parse_volume_indices
    get_sample_mask
