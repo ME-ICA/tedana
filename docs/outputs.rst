@@ -212,6 +212,21 @@ Key: Filename                                             Content
                                                           from accepted components
 ========================================================  =====================================================
 
+If ``detrend`` is used
+----------------------
+
+==============================================  =====================================================
+Key: Filename                                   Content
+==============================================  =====================================================
+"confounds tsv": desc-confounds_timeseries.tsv  The Legendre polynomials removed from the data before
+                                                PCA will be added to this file as ``legendre_01``,
+                                                ``legendre_02``, etc. The constant is not included.
+==============================================  =====================================================
+
+These trends are **not** removed from the denoised data,
+so we recommend including the polynomials as nuisance regressors in later analyses.
+If you also filter the data, do so in the same model or filter the polynomials too.
+
 If ``gscontrol`` includes 'gsr'
 -------------------------------
 

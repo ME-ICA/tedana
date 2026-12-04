@@ -507,6 +507,50 @@ def test_create_legendre_polynomial_basis_set():
     assert np.abs((legendre_rounded[:, 5] - np.round(tmp_o5, decimals=6))).sum() == 0
 
 
+def test_get_detrend_order():
+    """Check that detrending orders are resolved correctly."""
+    assert utils.get_detrend_order(None, n_vols=300, tr=2.0) == 0
+    assert utils.get_detrend_order(0, n_vols=300, tr=2.0) == 0
+    assert utils.get_detrend_order(3, n_vols=300, tr=2.0) == 3
+    # AFNI's rule: 1 + floor(duration / 150 s)
+    assert utils.get_detrend_order("auto", n_vols=300, tr=2.0) == 5
+    assert utils.get_detrend_order("auto", n_vols=100, tr=1.0) == 1
+    with pytest.raises(ValueError):
+        utils.get_detrend_order(-1, n_vols=300, tr=2.0)
+
+
+def test_detrend_legendre():
+    """Check that Legendre detrending removes trends and keeps the mean."""
+    n_vols = 200
+    rng = np.random.default_rng(0)
+    t = np.linspace(-1, 1, n_vols)
+    noise = rng.standard_normal((50, n_vols))
+    means = rng.uniform(100, 1000, size=(50, 1))
+    data = means + 5 * t[None, :] + 3 * (t[None, :] ** 2) + noise
+
+    detrended, basis = utils.detrend_legendre(data, order=2)
+    assert basis.shape == (n_vols, 3)
+    # Means are kept
+    assert np.allclose(detrended.mean(axis=1), data.mean(axis=1))
+    # Demeaned output is orthogonal to the whole basis, including the constant
+    demeaned = detrended - detrended.mean(axis=1, keepdims=True)
+    assert np.allclose(demeaned @ basis, 0, atol=1e-8)
+
+    # Linear combinations of the rows (like PCA time series) are orthogonal too
+    weights = rng.standard_normal((5, 50))
+    combos = weights @ demeaned
+    assert np.allclose(combos @ basis, 0, atol=1e-6)
+
+    # The polynomial trend is removed, so what remains is close to the noise
+    assert np.corrcoef(demeaned.ravel(), noise.ravel())[0, 1] > 0.98
+
+    with pytest.raises(ValueError):
+        utils.detrend_legendre(data, order=0)
+
+    with pytest.raises(ValueError):
+        utils.detrend_legendre(data[:, :3], order=2)
+
+
 def test_check_te_values(caplog):
     """Ensure that check_te_values returns values in seconds."""
     # Values in seconds (preferred per BIDS) - should be returned as-is

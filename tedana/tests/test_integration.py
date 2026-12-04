@@ -387,6 +387,7 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
         out_dir=out_dir,
         debug=True,
         mixing_file=os.path.join(test_data_path, "desc_ICA_mixing_static.tsv"),
+        detrend="auto",
         overwrite=True,
         tree=files("tedana") / "tests/data/reject_all_tree.json",
         t2smap=os.path.join(out_dir, "T2starmap.nii.gz"),
@@ -411,6 +412,7 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
         unexpected_files=unexpected_files,
     )
     assert "No BOLD components found with user-provided ICA mixing matrix." in caplog.text
+    assert "Ignoring '--detrend'" in caplog.text
 
     # TODO When a test is rerun in the same directory, overwrite, only overwrite existing files.
     #      Decide if it should also delete existing files from a previous iteration.
