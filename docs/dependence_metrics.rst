@@ -180,6 +180,55 @@ though there is no reason to believe that ME-fMRI components would have differen
 frequency characteristics than single-echo components.
 
 
+slice_group_F, slice_group_p, and slice_group_amp
+=================================================
+:func:`tedana.metrics.slices.calculate_slice_group_structure`
+
+These metrics measure slice-structured artifact, inspired by the slice-wise features of FSL FIX.
+Artifacts that arise during acquisition, such as multiband leakage or intra-volume motion that
+per-volume realignment cannot correct, affect all of the slices acquired at the same time.
+In the component map they appear as horizontal striping: map energy differs between groups of
+simultaneously acquired slices.
+
+For each standardized parameter estimate map, tedana computes the log of the mean squared weight
+in each slice, relative to the whole map, and removes the smooth trend along the slice axis with a
+running median (7 slices).
+Slices with fewer than 50 voxels in the mask are excluded.
+A one-way ANOVA then tests the residual profile against the slice-acquisition groups.
+``slice_group_F`` and ``slice_group_p`` are the F-statistic and its p-value,
+and ``slice_group_amp`` is the effect size:
+the standard deviation of the group means, in log-energy units
+(0.3 means energy varies by roughly 30% between groups).
+
+The metrics need slice timing information (``--slice-timing``), either the raw data's BIDS sidecar
+or the slice times themselves.
+Slices with the same acquisition time form one group.
+If the sidecar lacks ``SliceTiming`` but has ``MultibandAccelerationFactor``,
+slices whose indices are equal modulo the number of slices divided by the multiband factor form
+one group.
+The metrics need groups of several slices, so they are NaN for single-band data.
+The data must still be in the acquisition grid (e.g., fMRIPrep's ``run`` or ``boldref`` space).
+
+On 56 multiband (MB3) runs of one dataset, p-values were calibrated on null maps from
+phase-randomized time courses.
+The 99th percentile of ``slice_group_amp`` on null maps was 0.19,
+the largest was 0.26, and no null map passed the thresholds below.
+Undoing slice-timing correction left 90% of the flagged components flagged,
+so slice-timing correction explains little of the structure.
+A term that removed the profile expected from slice-timing correction was tested and dropped:
+it only moved striped noise components to just below the amplitude threshold.
+The ``demo_slice_group`` tree rejects components with ``slice_group_p < 0.001`` and
+``slice_group_amp > 0.33``.
+
+These thresholds were then checked on 11 runs from a second dataset with a different acquisition
+(MB6).
+None of 1100 null maps passed both thresholds, and the largest ``slice_group_amp`` on a null map
+was 0.18.
+However, the p-values were not calibrated in the run with the most motion,
+where 27% of null maps had ``slice_group_p < 0.001`` (none did in the other ten runs).
+``slice_group_p`` should therefore not be used without a threshold on ``slice_group_amp``.
+
+
 max_rp_corr
 ===========
 :func:`tedana.metrics.external.calculate_max_rp_corr`

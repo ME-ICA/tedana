@@ -7,7 +7,8 @@
         "mask",
         "tes",
         "ref_img",
-        "tr"
+        "tr",
+        "slice_info"
     ],
     "dependencies": {
         "kappa": [
@@ -79,6 +80,21 @@
         "HFC": [
             "mixing",
             "tr"
+        ],
+        "slice_group_F": [
+            "map weight",
+            "mask",
+            "slice_info"
+        ],
+        "slice_group_p": [
+            "map weight",
+            "mask",
+            "slice_info"
+        ],
+        "slice_group_amp": [
+            "map weight",
+            "mask",
+            "slice_info"
         ],
         "map FT2": [
             "mixing",

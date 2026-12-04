@@ -36,6 +36,7 @@ DEFAULT_TREES = [
     "demo_external_regressors_single_model",
     "demo_external_regressors_motion_task_models",
     "demo_external_aroma",
+    "demo_slice_group",
 ]
 
 

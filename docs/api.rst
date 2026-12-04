@@ -118,6 +118,8 @@ API
    collect
    dependence
    external
+   frequency
+   slices
 
 
 .. _api_selection_ref:
