@@ -393,6 +393,32 @@ def test_validate_tree_fails():
         component_selector.validate_tree(dicts_to_test("external_invalid_statistic"))
 
 
+def test_validate_tree_max_rp_corr_chance():
+    """The optional chance field is accepted for max_rp_corr only, and must be a bool."""
+    rp_config = {
+        "regress_ID": "motion",
+        "info": "max_rp_corr on motion parameters",
+        "report": "max_rp_corr on motion parameters",
+        "detrend": True,
+        "statistic": "max_rp_corr",
+        "regressors": ["^mot_.*$"],
+        "chance": True,
+    }
+    tree = dicts_to_test("valid")
+    tree["external_regressor_config"] = [rp_config]
+    assert component_selector.validate_tree(tree)
+
+    tree = dicts_to_test("valid")
+    tree["external_regressor_config"] = [dict(rp_config, chance="yes")]
+    with pytest.raises(component_selector.TreeError, match="must be true or false"):
+        component_selector.validate_tree(tree)
+
+    tree = dicts_to_test("valid")
+    tree["external_regressor_config"] = [dict(rp_config, statistic="F")]
+    with pytest.raises(component_selector.TreeError, match="cannot include chance"):
+        component_selector.validate_tree(tree)
+
+
 def test_check_null_fails():
     """Tests to trigger check_null missing parameter error."""
 

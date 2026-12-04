@@ -954,3 +954,132 @@ class TestCalculateMaxRpCorr:
         regressors = rng.standard_normal((100, 6))
         with pytest.raises(TypeError):
             external.calculate_max_rp_corr(mixing, regressors)  # positional not allowed
+
+
+# -----------------------------
+# calculate_max_rp_corr_chance
+# -----------------------------
+
+
+class TestCalculateMaxRpCorrChance:
+    """Tests for external.calculate_max_rp_corr_chance."""
+
+    def test_motion_locked_and_unrelated(self):
+        """A motion-locked component exceeds its chance level; an unrelated one does not."""
+        rng = np.random.default_rng(4)
+        n_vols = 200
+        motion = np.cumsum(rng.standard_normal((n_vols, 6)) * 0.1, axis=0)
+        mixing = np.column_stack(
+            [motion[:, 0] + 0.2 * rng.standard_normal(n_vols), rng.standard_normal(n_vols)]
+        )
+        observed = external.calculate_max_rp_corr(mixing=mixing, regressors=motion, n_splits=50)
+        chance = external.calculate_max_rp_corr_chance(
+            mixing=mixing,
+            regressors=motion,
+            n_null=50,
+            n_splits=5,
+        )
+        assert chance.shape == (2,)
+        assert np.all((chance >= 0) & (chance <= 1))
+        assert observed[0] > chance[0]
+        assert observed[1] < chance[1]
+
+    def test_calibration_for_slow_components(self):
+        """Unrelated slow components rarely exceed their chance level."""
+        rng = np.random.default_rng(6)
+        n_vols, n_comps = 200, 40
+        basis = np.column_stack([np.ones(n_vols), np.linspace(-1, 1, n_vols)])
+        hits = 0
+        for _ in range(3):
+            motion = np.cumsum(rng.standard_normal((n_vols, 6)) * 0.1, axis=0)
+            slow = np.cumsum(rng.standard_normal((n_vols, n_comps)), axis=0) * 0.2
+            slow += rng.standard_normal((n_vols, n_comps))
+            slow_d = slow - basis @ np.linalg.lstsq(basis, slow, rcond=None)[0]
+            motion_d = motion - basis @ np.linalg.lstsq(basis, motion, rcond=None)[0]
+            observed = external.calculate_max_rp_corr(
+                mixing=slow_d,
+                regressors=motion_d,
+                n_splits=20,
+            )
+            chance = external.calculate_max_rp_corr_chance(
+                mixing=slow_d,
+                regressors=motion,
+                detrend_basis=basis,
+                n_null=50,
+                n_splits=5,
+            )
+            hits += int(np.sum(observed > chance))
+
+        # 99th percentile of 50 nulls, two nulls combined: allow a generous margin
+        assert hits / (3 * n_comps) < 0.1
+
+    def test_reproducible_with_seed(self):
+        """The same seed gives the same chance level."""
+        rng = np.random.default_rng(7)
+        mixing = rng.standard_normal((80, 3))
+        regressors = rng.standard_normal((80, 6))
+        kwargs = {"mixing": mixing, "regressors": regressors, "n_null": 10, "n_splits": 3}
+        np.testing.assert_array_equal(
+            external.calculate_max_rp_corr_chance(seed=3, **kwargs),
+            external.calculate_max_rp_corr_chance(seed=3, **kwargs),
+        )
+
+    def test_mismatched_rows_raise(self):
+        """Raises ValueError when the regressors and mixing have different lengths."""
+        rng = np.random.default_rng(8)
+        with pytest.raises(ValueError, match="Number of rows"):
+            external.calculate_max_rp_corr_chance(
+                mixing=rng.standard_normal((100, 2)),
+                regressors=rng.standard_normal((80, 6)),
+            )
+
+    def test_too_few_volumes_raise(self):
+        """Raises ValueError when the scan is too short for circular shifts."""
+        rng = np.random.default_rng(9)
+        with pytest.raises(ValueError, match="Too few volumes"):
+            external.calculate_max_rp_corr_chance(
+                mixing=rng.standard_normal((2, 2)),
+                regressors=rng.standard_normal((2, 6)),
+            )
+
+    def test_opt_in_column_and_dependency(self):
+        """The chance column and its dependency exist only when the configuration asks."""
+        rng = np.random.default_rng(5)
+        n_vols = 60
+        mixing = rng.standard_normal((n_vols, 2))
+        regressors = pd.DataFrame(rng.standard_normal((n_vols, 6)), columns=list("abcdef"))
+        legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=None)
+        detrend_regressors = pd.DataFrame(legendre_arr)
+        config = {
+            "regress_ID": "motion",
+            "info": "",
+            "report": "",
+            "detrend": True,
+            "statistic": "max_rp_corr",
+            "regressors": list("abcdef"),
+        }
+        table = pd.DataFrame(index=range(2))
+        out = external.fit_max_rp_corr_to_regressors(
+            table.copy(), regressors, config, mixing, detrend_regressors
+        )
+        assert "max_rp_corr motion model chance" not in out.columns
+        deps = external.add_external_dependencies(
+            {"inputs": [], "dependencies": {}},
+            [config],
+        )
+        assert "max_rp_corr motion model chance" not in deps["dependencies"]
+
+        config["chance"] = True
+        out = external.fit_max_rp_corr_to_regressors(
+            table.copy(), regressors, config, mixing, detrend_regressors
+        )
+        assert "max_rp_corr motion model chance" in out.columns
+        assert np.all(
+            (out["max_rp_corr motion model chance"] >= 0)
+            & (out["max_rp_corr motion model chance"] <= 1)
+        )
+        deps = external.add_external_dependencies(
+            {"inputs": [], "dependencies": {}},
+            [config],
+        )
+        assert "max_rp_corr motion model chance" in deps["dependencies"]

@@ -8,6 +8,7 @@ from tedana.metrics._utils import (
     determine_signs,
     flip_components,
     get_value_thresholds,
+    phase_randomize,
 )
 from tedana.metrics.external import (
     STATISTIC_DEPENDENCY_BUILDERS,
@@ -312,3 +313,20 @@ def test_get_value_thresholds_return_type_ndarray():
     result_prop = get_value_thresholds(maps=maps, proportion_threshold=50)
     assert isinstance(result_val, np.ndarray)
     assert isinstance(result_prop, np.ndarray)
+
+
+@pytest.mark.parametrize("n_vols", [100, 101])
+def test_phase_randomize(n_vols):
+    """Surrogates keep each column's power spectrum but not its time course."""
+    rng = np.random.default_rng(0)
+    arr = np.cumsum(rng.standard_normal((n_vols, 3)), axis=0)
+    surrogates = phase_randomize(arr=arr, rng=rng)
+    assert surrogates.shape == arr.shape
+    assert np.all(np.isreal(surrogates))
+    np.testing.assert_allclose(surrogates.mean(axis=0), 0, atol=1e-10)
+    np.testing.assert_allclose(
+        np.abs(np.fft.rfft(surrogates, axis=0)),
+        np.abs(np.fft.rfft(arr - arr.mean(axis=0), axis=0)),
+        atol=1e-8,
+    )
+    assert not np.allclose(surrogates, arr - arr.mean(axis=0))
