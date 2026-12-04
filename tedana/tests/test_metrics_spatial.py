@@ -84,6 +84,58 @@ def test_calculate_edge_t_rim_from_mask(synthetic_data):
     assert edge_t[4] > 1.5
 
 
+def test_calculate_edge_t_matches_residuals(synthetic_data):
+    """The result matches a calculation from explicit residuals, with correlated components."""
+    data, mixing, img = synthetic_data
+    mixing = np.column_stack([mixing, mixing[:, 0] + mixing[:, 1]])  # Rank-deficient
+    mixing[:, 3] += mixing[:, 2]
+    brain = np.asanyarray(img.dataobj) > 0
+    rim = spatial.make_rim_mask(mask=brain)[brain]
+    data_z = (data - data.mean(axis=1, keepdims=True)) / data.std(axis=1, keepdims=True)
+    mixing_z = (mixing - mixing.mean(axis=0)) / mixing.std(axis=0)
+    weights = np.linalg.lstsq(mixing_z, data_z.T, rcond=None)[0].T
+    energy = weights**2 / np.var(data_z - weights @ mixing_z.T, axis=1)[:, None]
+    expected = energy[rim].sum(axis=0) / energy.sum(axis=0) / rim.mean()
+
+    edge_t = spatial.calculate_edge_t(data_optcom=data, mixing=mixing, mask_img=img)
+    assert np.allclose(edge_t, expected)
+
+
+def test_calculate_edge_t_bad_voxels(synthetic_data):
+    """Constant voxels and voxels that are fit exactly do not affect the other voxels."""
+    data, mixing, img = synthetic_data
+    reference = spatial.calculate_edge_t(data_optcom=data, mixing=mixing, mask_img=img)
+    data = data.copy()
+    data[0] = 5  # Constant
+    data[1] = mixing[:, 3]  # No residuals
+    edge_t = spatial.calculate_edge_t(data_optcom=data, mixing=mixing, mask_img=img)
+    assert np.allclose(edge_t, reference, atol=0.05)
+
+
+def test_calculate_edge_t_residual_dof(synthetic_data, caplog):
+    """Null maps stay near 1 at the minimum residual degrees of freedom, with NaNs below it."""
+    _, _, img = synthetic_data
+    rng = np.random.default_rng(1)
+    n_vols = 60
+    n_voxels = int(np.sum(np.asanyarray(img.dataobj) > 0))
+    data = rng.standard_normal((n_voxels, n_vols))
+    n_components = n_vols - 1 - spatial.MIN_RESIDUAL_DOF
+    mixing = rng.standard_normal((n_vols, n_components + 1))
+
+    edge_t = spatial.calculate_edge_t(
+        data_optcom=data,
+        mixing=mixing[:, :n_components],
+        mask_img=img,
+    )
+    assert np.all((edge_t > 0.7) & (edge_t < 1.3))
+    assert "residual degrees of freedom" not in caplog.text
+
+    edge_t = spatial.calculate_edge_t(data_optcom=data, mixing=mixing, mask_img=img)
+    assert edge_t.shape == (n_components + 1,)
+    assert np.all(np.isnan(edge_t))
+    assert "residual degrees of freedom" in caplog.text
+
+
 def test_calculate_edge_t_errors(synthetic_data):
     """A mismatched mask raises an error, and a mask without an interior returns NaNs."""
     data, mixing, img = synthetic_data

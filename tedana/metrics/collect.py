@@ -838,7 +838,9 @@ def get_metadata(component_table: pd.DataFrame) -> Dict:
                 "The mask includes all voxels with good data in at least the first echo. "
                 "Maps without spatial structure have values near 1. "
                 "Higher values indicate that the component is concentrated at the edge of the "
-                "brain, as is common for motion artifacts."
+                "mask. This is usually the edge of the brain, where motion artifacts are common, "
+                "but it also includes the edges of signal-dropout holes and of the field of view. "
+                "Values are n/a if there are fewer than 10 residual degrees of freedom."
             ),
             "Units": "arbitrary",
         }

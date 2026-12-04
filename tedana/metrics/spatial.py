@@ -11,6 +11,10 @@ from tedana.metrics.dependence import calculate_weights
 
 LGR = logging.getLogger("GENERAL")
 
+# With fewer residual degrees of freedom than this, squared t-statistics are so heavy-tailed
+# that a few voxels can determine edge_t.
+MIN_RESIDUAL_DOF = 10
+
 
 def make_rim_mask(*, mask: npt.NDArray, n_layers: int = 1) -> npt.NDArray:
     """Identify the outer voxel layers of a mask.
@@ -48,7 +52,7 @@ def calculate_edge_t(
 
     For each voxel, the squared standardized parameter estimate is divided by the voxel's
     residual variance after fitting the full mixing matrix, which gives a value proportional
-    to the squared t-statistic.
+    to the squared t-statistic from ordinary least squares.
     ``edge_t`` is the share of this squared-t energy in the outer rim of ``mask_img``,
     divided by the rim's share of voxels.
 
@@ -73,7 +77,9 @@ def calculate_edge_t(
         Edge enrichment for each component.
         Maps with no spatial structure (noise) have values near 1.
         Higher values mean that the map's energy, relative to noise, is concentrated in the
-        outer rim of the brain.
+        outer rim of the mask.
+        All values are NaN if the rim contains no voxels or all voxels, or if there are fewer
+        than 10 residual degrees of freedom (volumes - 1 - rank of the mixing matrix).
 
     Notes
     -----
@@ -84,7 +90,8 @@ def calculate_edge_t(
     The rim comes from the mask of usable data, rather than from a separate brain mask,
     because a brain mask can extend past the usable signal.
     In that case, few voxels in the brain mask's outer layer have data.
-    The drawback is that voxels next to holes from signal dropout count as edges.
+    The drawback is that voxels next to holes from signal dropout, or at the edge of the
+    field of view, count as edges.
     """
     mask = np.asanyarray(image.load_img(mask_img).dataobj) > 0
     if mask.sum() != data_optcom.shape[0]:
@@ -95,17 +102,28 @@ def calculate_edge_t(
 
     assert data_optcom.shape[1] == mixing.shape[0]
 
+    n_vols, n_components = mixing.shape
+    mixing_z = stats.zscore(mixing, axis=0)
+    residual_dof = n_vols - 1 - np.linalg.matrix_rank(mixing_z)
+    if residual_dof < MIN_RESIDUAL_DOF:
+        LGR.warning(
+            f"edge_t needs at least {MIN_RESIDUAL_DOF} residual degrees of freedom, but there are "
+            f"{residual_dof} ({n_vols} volumes and {n_components} components). Returning NaNs."
+        )
+        return np.full(n_components, np.nan)
+
     rim = make_rim_mask(mask=mask, n_layers=n_layers)[mask]
 
-    # Residual variance of each z-scored voxel after fitting the full mixing matrix
+    # Residual variance of each z-scored voxel after fitting the full mixing matrix.
+    # The data have unit variance and the residuals are orthogonal to the fit, so this is
+    # 1 - var(fit), which can be calculated without building the voxel-by-time residuals.
     weights = calculate_weights(data_optcom=data_optcom, mixing=mixing)
-    data_z = stats.zscore(data_optcom, axis=-1)
-    mixing_z = stats.zscore(mixing, axis=0)
-    residual_var = np.var(data_z - weights @ mixing_z.T, axis=-1)
+    mixing_corr = (mixing_z.T @ mixing_z) / n_vols
+    residual_var = 1 - np.sum((weights @ mixing_corr) * weights, axis=1)
 
-    good = np.isfinite(residual_var) & (residual_var > 0) & np.all(np.isfinite(weights), axis=1)
+    # Drop constant voxels (NaN) and voxels that are fit to within numerical precision
+    good = residual_var > 100 * np.finfo(weights.dtype).eps
     rim = rim[good]
-    n_components = mixing.shape[1]
     if (rim.sum() == 0) or (rim.sum() == rim.size):
         LGR.warning(
             "The outer rim of the mask contains no samples or all samples, so edge_t cannot "

@@ -98,7 +98,8 @@ def test_smoke_generate_metrics(testdata1):
         external_regressor_config=external_regressor_config_expanded,
         metrics=metrics,
     )
-    assert np.all(np.isfinite(component_table["edge_t"]))
+    # These data have too few volumes for edge_t
+    assert np.all(np.isnan(component_table["edge_t"]))
     assert isinstance(component_table, pd.DataFrame)
     # new_mixing should have flipped signs compared to mixing.
     # multiplying by "optimal sign" will flip the signs back so it should match
@@ -193,16 +194,22 @@ def test_generate_metrics_masking(testdata1):
     adaptive_mask[:100] = 0
     adaptive_mask[100:200] = 1
     mask_img = testdata1["generator"].mask
+    # The test data only have five volumes, which is too few for edge_t
+    rng = np.random.default_rng(0)
+    n_vols = 30
+    data_cat = 100 + rng.standard_normal((adaptive_mask.size, 3, n_vols))
+    data_optcom = data_cat.mean(axis=1)
+    mixing = rng.standard_normal((n_vols, 3))
     kwargs = {
-        "mixing": testdata1["mixing"],
+        "mixing": mixing,
         "tes": testdata1["tes"],
         "io_generator": testdata1["generator"],
         "label": "ICA",
     }
     metrics = ["kappa", "rho", "countnoise", "variance explained", "edge_t"]
     full, _ = collect.generate_metrics(
-        data_cat=testdata1["data_cat"],
-        data_optcom=testdata1["data_optcom"],
+        data_cat=data_cat,
+        data_optcom=data_optcom,
         adaptive_mask=adaptive_mask,
         mask_img=mask_img,
         metrics=metrics,
@@ -212,8 +219,8 @@ def test_generate_metrics_masking(testdata1):
     # Data that are already limited to voxels with three good echoes give the same metrics
     mask_clf = adaptive_mask >= 3
     masked, _ = collect.generate_metrics(
-        data_cat=testdata1["data_cat"][mask_clf, ...],
-        data_optcom=testdata1["data_optcom"][mask_clf, :],
+        data_cat=data_cat[mask_clf, ...],
+        data_optcom=data_optcom[mask_clf, :],
         adaptive_mask=adaptive_mask[mask_clf],
         mask_img=unmask(mask_clf, mask_img),
         metrics=metrics[:-1],
@@ -225,10 +232,11 @@ def test_generate_metrics_masking(testdata1):
     # edge_t uses the voxels with at least one good echo
     mask_denoise = adaptive_mask >= 1
     edge_t = spatial.calculate_edge_t(
-        data_optcom=testdata1["data_optcom"][mask_denoise, :],
-        mixing=testdata1["mixing"],
+        data_optcom=data_optcom[mask_denoise, :],
+        mixing=mixing,
         mask_img=unmask(mask_denoise, mask_img),
     )
+    assert np.all(np.isfinite(edge_t))
     assert np.allclose(full["edge_t"], edge_t)
 
 

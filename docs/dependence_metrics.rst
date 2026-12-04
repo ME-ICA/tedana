@@ -191,7 +191,7 @@ It follows the edge features of FIX :footcite:p:`salimi2014automatic` and the
 
 Each voxel's squared standardized parameter estimate is divided by the voxel's residual
 variance after all components have been fit, which makes it proportional to a squared
-t-statistic.
+t-statistic from ordinary least squares (i.e., without modeling autocorrelation).
 ``edge_t`` is the share of this squared-t energy in the rim
 (voxels that share a face with a voxel outside the mask)
 divided by the rim's share of voxels.
@@ -202,7 +202,8 @@ which leaves out much of the edge of the brain.
 
 The rim is the outer layer of this denoising mask, not of the brain mask given to the
 workflow, because a brain mask can extend past the usable signal.
-As a result, voxels next to holes from signal dropout also count as edges.
+As a result, voxels next to holes from signal dropout also count as edges,
+as do voxels at the edge of the field of view.
 
 Scaling by the residual variance is what gives ``edge_t`` a stable reference:
 maps without spatial structure have values near 1.
@@ -211,6 +212,10 @@ because the components explain most of the variance at the edge of the brain.
 Most real components exceed 1, though,
 so the noise reference does not by itself define a classification threshold.
 Any decision-tree threshold based on this metric must be considered experimental.
+
+The noise reference also requires enough residual degrees of freedom.
+``edge_t`` is not calculated (all values are missing) when the number of volumes, minus one,
+exceeds the rank of the mixing matrix by fewer than 10.
 
 
 max_rp_corr
