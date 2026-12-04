@@ -20,7 +20,7 @@ from tedana.reporting.static_figures import (
 )
 from tedana.tests.utils import get_test_data_path
 from tedana.workflows import tedana as tedana_cli
-from tedana.workflows.tedana import _check_censoring_options, tedana_workflow
+from tedana.workflows.tedana import tedana_workflow
 
 
 def _censor_mask(n_vols, rng, frac=0.2):
@@ -234,32 +234,10 @@ def test_denoise_ts_censored():
         np.testing.assert_array_equal(got, exp)
 
 
-@pytest.mark.parametrize("gscontrol", [["gsr"], ["mir"], ["gsr", "mir"]])
-def test_check_censoring_options(gscontrol):
-    """Options that cannot yet honor censoring are rejected."""
-    with pytest.raises(ValueError, match="not yet supported with censoring"):
-        _check_censoring_options(gscontrol=gscontrol)
-
-
-def test_check_censoring_options_allowed():
-    """Supported options pass."""
-    _check_censoring_options(gscontrol=[None])
-
-
-def test_tedana_censoring_rejects_gscontrol(tmp_path):
-    """tedana --exclude fails early with global signal control."""
+def test_tedana_censoring_malformed_exclude(tmp_path):
+    """Malformed exclude strings fail before anything else."""
     data_dir = get_test_data_path()
     data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
-    with pytest.raises(ValueError, match="--gscontrol gsr is not yet supported"):
-        tedana_workflow(
-            data,
-            [14.5, 38.5, 62.5],
-            out_dir=str(tmp_path),
-            exclude="2",
-            gscontrol=["gsr"],
-        )
-
-    # Malformed exclude strings fail before anything else
     with pytest.raises(ValueError, match="is empty"):
         tedana_workflow(data, [14.5, 38.5, 62.5], out_dir=str(tmp_path), exclude="3:2")
 

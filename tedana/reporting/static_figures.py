@@ -275,6 +275,7 @@ def carpet_plot(
             standardize="zscore_sample",
             title="Optimally Combined Data (Pre-GSR)",
         )
+        _mark_censored_volumes(fig, sample_mask)
         fig.tight_layout()
         fig.savefig(
             os.path.join(
@@ -296,6 +297,7 @@ def carpet_plot(
             standardize="zscore_sample",
             title="Denoised Data (Post-MIR)",
         )
+        _mark_censored_volumes(fig, sample_mask)
         fig.tight_layout()
         fig.savefig(
             os.path.join(
@@ -317,6 +319,7 @@ def carpet_plot(
                 standardize="zscore_sample",
                 title="High-Kappa Data (Post-MIR)",
             )
+            _mark_censored_volumes(fig, sample_mask)
             fig.tight_layout()
             fig.savefig(
                 os.path.join(
@@ -1177,6 +1180,7 @@ def plot_gscontrol(
     io_generator: io.OutputGenerator,
     gscontrol: list,
     png_cmap: str,
+    sample_mask=None,
 ):
     """Plot the results of the gscontrol steps.
 
@@ -1186,6 +1190,11 @@ def plot_gscontrol(
         The output generator for this workflow.
     gscontrol : list
         List of gscontrol methods applied.
+    png_cmap : str
+        Colormap to use for the spatial maps.
+    sample_mask : (T,) array_like of bool or None, optional
+        Temporal censoring mask (True = retained). Censored volumes are shaded, and are
+        left out of the spectrum. Default is None (nothing censored).
     """
     import pandas as pd
 
@@ -1202,7 +1211,7 @@ def plot_gscontrol(
         # Get fft and freqs for this component
         # adapted from @dangom
         timeseries = confounds_df["global_signal"].values
-        spectrum, freqs = utils.get_spectrum(timeseries, tr)
+        spectrum, freqs = utils.get_spectrum(timeseries, tr, sample_mask=sample_mask)
 
         plot_name = f"{io_generator.prefix}gsr_boldmap.svg"
         plot_name = os.path.join(io_generator.out_dir, "figures", plot_name)
@@ -1217,6 +1226,7 @@ def plot_gscontrol(
             png_cmap=png_cmap,
             title="Global Signal Regression",
             out_file=plot_name,
+            sample_mask=sample_mask,
         )
 
     if "mir" in gscontrol:
@@ -1225,7 +1235,7 @@ def plot_gscontrol(
         # Get fft and freqs for this component
         # adapted from @dangom
         timeseries = confounds_df["mir_global_signal"].values
-        spectrum, freqs = utils.get_spectrum(timeseries, tr)
+        spectrum, freqs = utils.get_spectrum(timeseries, tr, sample_mask=sample_mask)
 
         plot_name = f"{io_generator.prefix}mir_boldmap.svg"
         plot_name = os.path.join(io_generator.out_dir, "figures", plot_name)
@@ -1240,6 +1250,7 @@ def plot_gscontrol(
             png_cmap=png_cmap,
             title="Minimum Image Regression",
             out_file=plot_name,
+            sample_mask=sample_mask,
         )
 
 

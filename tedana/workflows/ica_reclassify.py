@@ -466,13 +466,6 @@ def ica_reclassify_workflow(
                 f"Reusing the original run's censoring: {(~sample_mask).sum()} of "
                 f"{sample_mask.size} volumes are censored."
             )
-            unsupported = [gs for gs in gscontrol if gs in ("gsr", "mir")]
-            if unsupported:
-                raise ValueError(
-                    f"--gscontrol {' '.join(unsupported)} is not yet supported for runs "
-                    "with censored volumes."
-                )
-
             if ioh.get_file_path("censoring json"):
                 censoring_metadata = ioh.get_file_contents("censoring json")
 
@@ -657,6 +650,7 @@ def ica_reclassify_workflow(
             component_table=component_table,
             classification_tags=selector.classification_tags,
             io_generator=io_generator,
+            sample_mask=sample_mask,
         )
         io_generator.overwrite = False
 
