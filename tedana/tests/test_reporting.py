@@ -440,6 +440,38 @@ def test_generate_qc_card_omits_decay_when_absent():
     )
     assert "Decay model" not in [section["title"] for section in sections]
     assert "Mean T2*" not in _qc_card_labels(sections)
+    assert "Temporal censoring" not in [section["title"] for section in sections]
+
+
+def test_generate_qc_card_censoring_section():
+    """A censored run gets a censoring section built from the censoring JSON."""
+    component_table = pd.DataFrame({"classification": ["accepted"], "variance explained": [100.0]})
+    censoring = {
+        "NumberOfVolumes": 100,
+        "NumberOfRetainedVolumes": 90,
+        "NumberOfCensoredVolumes": 10,
+        "CensoredFraction": 0.1,
+        "LongestCensoredRun": 4,
+        "ProjectionMapsConditionNumber": 21.5,
+        "RetainedProjectionCorrelation": [0.99, 0.95, 0.999],
+    }
+    sections = html_report._generate_qc_card(
+        component_table=component_table,
+        cross_comp_metrics_dict={},
+        decay_metrics_dict=None,
+        kappa_elbow=None,
+        rho_elbow=None,
+        n_vols=100,
+        n_comps=1,
+        tree_node_count=None,
+        censoring_dict=censoring,
+    )
+    assert sections[-1]["title"] == "Temporal censoring"
+    labels = _qc_card_labels(sections)
+    assert labels["Volumes"] == "90 retained | 10 censored (10.0%)"
+    assert labels["Longest censored run"] == "4"
+    assert labels["Projection condition number"] == "21.5"
+    assert labels["Projection vs. fitted correlation"] == "min 0.950 | median 0.990"
 
 
 def test_update_template_bokeh_renders_qc_card_sections(tmp_path):
@@ -682,6 +714,52 @@ def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
 
     figures = [path.name for path in (new_dir / "figures").iterdir()]
     assert figures == ["desc-ICA_stat-varexp_statmap.svg"]
+
+
+def test_write_variance_explained_maps_censoring(tmp_path):
+    """With a sample mask, the maps describe the retained volumes only."""
+    data, mixing = _orthogonal_decomposition(n_voxels=40)
+    n_vols = data.shape[1]
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[2, 3, n_vols - 1]] = False
+    data[:, ~sample_mask] += 1e4
+    component_table = pd.DataFrame(
+        {"classification": ["accepted", "rejected", "accepted", "rejected"]}
+    )
+    io_generator = _varexp_io_generator(tmp_path, n_voxels=data.shape[0])
+
+    # As in the workflow, the PCA mixing matrix is n/a at censored volumes
+    pca_mixing = mixing.copy()
+    pca_mixing[~sample_mask, :] = np.nan
+    io_generator.save_file(pd.DataFrame(pca_mixing), "PCA mixing tsv")
+    io_generator.save_file(
+        pd.DataFrame({"classification": ["accepted"] * mixing.shape[1]}),
+        "PCA metrics tsv",
+    )
+
+    reporting.quality_metrics.write_variance_explained_maps(
+        data_optcom=data,
+        mixing=mixing,
+        component_table=component_table,
+        mask=np.ones(data.shape[0], dtype=bool),
+        io_generator=io_generator,
+        sample_mask=sample_mask,
+    )
+
+    expected = reporting.quality_metrics.calculate_variance_explained_maps(
+        data[:, sample_mask],
+        mixing[sample_mask, :],
+        component_table,
+    )
+    for key, label in (
+        ("ICA varexp img", "total"),
+        ("ICA accepted varexp img", "accepted"),
+        ("ICA rejected varexp img", "rejected"),
+        ("ICA unmodeled varexp img", "unmodeled"),
+        ("PCA varexp img", "total"),
+    ):
+        values = nb.load(io_generator.get_name(key)).get_fdata().ravel()[: data.shape[0]]
+        np.testing.assert_allclose(values, expected[label], rtol=1e-5, err_msg=key)
 
 
 def test_update_template_bokeh_ica_variance_maps(tmp_path):

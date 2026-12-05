@@ -322,6 +322,23 @@ def test_smoke_get_spectrum():
     assert freqs is not None
 
 
+@pytest.mark.parametrize("n_vols", [99, 100])
+def test_get_spectrum_frequencies(n_vols):
+    """The frequencies match the series length, whether it is even or odd."""
+    tr = 2.0
+    # A sinusoid at one of the FFT's frequencies: 20 cycles in the run
+    freq = 20 / (n_vols * tr)
+    data = np.sin(2 * np.pi * freq * np.arange(n_vols) * tr)
+
+    spectrum, freqs = utils.get_spectrum(data, tr)
+    np.testing.assert_allclose(freqs, np.fft.rfftfreq(n_vols, tr))
+    np.testing.assert_allclose(spectrum, np.abs(np.fft.rfft(data)) ** 2)
+    assert freqs[np.argmax(spectrum)] == pytest.approx(freq)
+
+    # The Lomb-Scargle grid used with censoring is the same, without the zero frequency
+    np.testing.assert_allclose(utils.lomb_scargle_frequencies(n_vols, tr), freqs[1:])
+
+
 def test_smoke_threshold_map():
     """Ensure that threshold_map returns reasonable objects with random inputs.
 
@@ -776,6 +793,22 @@ def test_setup_censoring():
     assert fit_sample_mask is None
 
 
+def test_select_data():
+    """Voxels and volumes are selected together from 2D and 3D data."""
+    data = np.arange(4 * 3 * 5).reshape(4, 3, 5)
+    mask = np.array([1, 0, 1, 1])
+    sample_mask = np.array([True, False, True, True, False])
+    voxels = [0, 2, 3]
+    volumes = [0, 2, 3]
+
+    selected = utils.select_data(data, mask, sample_mask)
+    np.testing.assert_array_equal(selected, data[voxels][:, :, volumes])
+    selected = utils.select_data(data[:, 0, :], mask, sample_mask)
+    np.testing.assert_array_equal(selected, data[voxels, 0, :][:, volumes])
+    np.testing.assert_array_equal(utils.select_data(data, mask), data[voxels])
+    np.testing.assert_array_equal(utils.select_data(data[:, 0, :], mask), data[voxels, 0, :])
+
+
 def test_make_censoring_table():
     """The censoring table maps post-dummy volumes to input volumes and times."""
     sample_mask = np.array([True, False, False, True, True])
@@ -793,6 +826,45 @@ def test_make_censoring_table():
 
     table = utils.make_censoring_table(sample_mask, tr=None)
     assert table["time"].isna().all()
+
+
+def test_make_censoring_regressors():
+    """Each censored volume gets its own one-hot column."""
+    sample_mask = np.array([True, False, False, True, False])
+    regressors = utils.make_censoring_regressors(sample_mask)
+    assert list(regressors.columns) == [
+        "censored_volume_00",
+        "censored_volume_01",
+        "censored_volume_02",
+    ]
+    np.testing.assert_array_equal(
+        regressors.to_numpy(),
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 1]],
+    )
+
+    # Nothing censored: no columns, but still one row per volume
+    assert utils.make_censoring_regressors(np.ones(5, dtype=bool)).shape == (5, 0)
+
+    # Names are padded so that they sort in temporal order
+    columns = list(utils.make_censoring_regressors(np.arange(120) >= 101).columns)
+    assert columns[0] == "censored_volume_000"
+    assert columns[-1] == "censored_volume_100"
+    assert columns == sorted(columns)
+
+
+def test_make_censoring_regressors_equivalent_to_dropping_volumes():
+    """Regressing out the one-hot columns gives the same betas as dropping the volumes."""
+    rng = np.random.default_rng(0)
+    sample_mask = np.ones(40, dtype=bool)
+    sample_mask[[3, 4, 20, 39]] = False
+    design = np.column_stack([np.ones(40), rng.standard_normal((40, 2))])
+    data = rng.standard_normal(40)
+    data[~sample_mask] += 1000
+
+    expected = np.linalg.lstsq(design[sample_mask], data[sample_mask], rcond=None)[0]
+    regressors = utils.make_censoring_regressors(sample_mask).to_numpy()
+    betas = np.linalg.lstsq(np.column_stack([design, regressors]), data, rcond=None)[0]
+    np.testing.assert_allclose(betas[:3], expected)
 
 
 @pytest.mark.parametrize(
