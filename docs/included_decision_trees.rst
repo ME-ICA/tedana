@@ -187,6 +187,29 @@ Components are rejected if they exhibit a ``max_rp_corr`` value greater than 0.5
 or an ``HFC`` value greater than 0.35 (taken from ICA-AROMA).
 
 
+****************************************
+Demo slice-acquisition structure
+****************************************
+
+This is the minimal tree with one added node: components whose map energy differs between
+groups of simultaneously acquired slices (``slice_group_p < 0.001`` and
+``slice_group_amp > 0.33``) are rejected and tagged "Slice artifact".
+These components show horizontal striping in sagittal and coronal views,
+and many of them also look speckled.
+The node is placed after the :math:`\kappa` and :math:`\rho` elbows are calculated,
+so it does not change them.
+This tree requires slice timing information (``--slice-timing``);
+see the description of the slice-group metrics for details.
+On 56 multiband runs of one dataset, the node rejected 41 of 1776 components that the minimal
+tree accepted (0.7% of variance per run).
+Two of these 41 fit the task design, but both had speckled, striped maps and time courses that
+looked like noise.
+On 11 runs from a second dataset with a different multiband factor, the node rejected 14 of 500
+components that the minimal tree accepted (2.2% of variance per run).
+Eight of these 14 came from the run with the most motion, and all 14 looked like noise.
+This is a "demo" tree because the thresholds have only been checked on these two datasets.
+
+
 **********
 References
 **********
