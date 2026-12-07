@@ -267,7 +267,7 @@ def validate_tree(tree: Dict) -> Dict:
             dict_expected_keys = set(
                 ["regress_ID", "info", "report", "detrend", "statistic", "regressors"]
             )
-            dict_optional_keys = set(["partial_models"])
+            dict_optional_keys = set(["partial_models", "chance"])
             statistic_key_options = set(STATISTIC_HANDLERS.keys())
 
             for config_idx in range(len(external_regressor_config)):
@@ -300,6 +300,22 @@ def validate_tree(tree: Dict) -> Dict:
                             "External regressor dictionary cannot include "
                             "partial_models if statistic is not F\n"
                         )
+
+                    if (
+                        external_regressor_config[config_idx]["statistic"].lower() != "max_rp_corr"
+                    ) and ("chance" in set(external_regressor_config[config_idx].keys())):
+                        err_msg += (
+                            "External regressor dictionary cannot include "
+                            "chance if statistic is not max_rp_corr\n"
+                        )
+
+                if "chance" in set(external_regressor_config[config_idx].keys()) and (
+                    not isinstance(external_regressor_config[config_idx]["chance"], bool)
+                ):
+                    err_msg += (
+                        f"chance in external regressor dictionary {config_idx} must be "
+                        "true or false\n"
+                    )
 
                 # Warn if unused fields exist
                 unused_keys = (

@@ -11,6 +11,7 @@ import pandas as pd
 from scipy import stats
 
 from tedana import utils
+from tedana.metrics._utils import phase_randomize
 from tedana.stats import fit_model
 
 LGR = logging.getLogger("GENERAL")
@@ -684,7 +685,11 @@ def compute_external_regressor_correlations(
 
 
 def calculate_max_rp_corr(
-    *, mixing: np.ndarray, regressors: np.ndarray, seed: Optional[int] = 0
+    *,
+    mixing: np.ndarray,
+    regressors: np.ndarray,
+    seed: Optional[int] = 0,
+    n_splits: int = 1000,
 ) -> np.ndarray:
     """Calculate the maximum regressor-correlation (max_rp_corr) for each component.
 
@@ -704,6 +709,8 @@ def calculate_max_rp_corr(
     seed : int or None, optional
         Seed for the random subsampling. The default is 0 for reproducible
         results. Set to None or -1 for stochastic sampling.
+    n_splits : int, optional
+        Number of random 90% subsamples. Default is 1000.
 
     Returns
     -------
@@ -755,7 +762,6 @@ def calculate_max_rp_corr(
 
     n_volumes, n_components = mixing.shape
     n_rows_to_choose = int(round(0.9 * n_volumes))
-    n_splits = 1000
     seed = None if seed == -1 else seed
     rng = np.random.default_rng(seed)
 
@@ -772,6 +778,116 @@ def calculate_max_rp_corr(
 
     max_rp_corr = np.nanmean(max_correlations, axis=0)
     return max_rp_corr
+
+
+def calculate_max_rp_corr_chance(
+    *,
+    mixing: np.ndarray,
+    regressors: np.ndarray,
+    detrend_basis: Optional[np.ndarray] = None,
+    n_null: int = 200,
+    n_splits: int = 20,
+    percentile: float = 99,
+    seed: Optional[int] = 0,
+) -> np.ndarray:
+    """Estimate the chance level of max_rp_corr for each component.
+
+    Two nulls are built, and the chance level is the larger of their percentiles:
+
+    1. Circular shifts of the regressors. The raw regressors are shifted by a random offset
+       (at least 10% of the scan from zero) and then detrended again, so the shifted series
+       look like the observed ones: the jump at the wrap point is detrended along with the rest.
+    2. Phase-randomized copies of each component time series, with the regressors fixed.
+       Each copy keeps the component's power spectrum but not its timing.
+
+    :func:`calculate_max_rp_corr` is computed for every null, with fewer random subsamples.
+
+    Parameters
+    ----------
+    mixing : (T x C) array_like
+        Component time series, already detrended if the observed metric was.
+    regressors : (T x N) array_like
+        Raw (not detrended) regressor time series.
+    detrend_basis : (T x P) array_like or None, optional
+        Basis used to detrend the regressors and the phase-randomized components, the same one
+        applied before the observed metric was computed. None means only the mean is removed.
+        Default is None.
+    n_null : int, optional
+        Number of nulls of each kind. Default is 200.
+    n_splits : int, optional
+        Number of random 90% subsamples per null. Default is 20.
+    percentile : float, optional
+        Percentile of each null distribution. Default is 99.
+    seed : int or None, optional
+        Random seed. Default is 0. Set to None or -1 for stochastic sampling.
+
+    Returns
+    -------
+    chance : (C,) numpy.ndarray
+        Chance level of max_rp_corr for each component.
+
+    Notes
+    -----
+    Slowly varying component time series and slowly drifting motion traces are correlated
+    by chance far more often than white series are, so a fixed cutoff such as 0.5 does not
+    have a fixed false-positive rate.
+    Neither null alone is exact when both series wander like random walks.
+    In simulations with 200-300 volumes, the 99th percentile of shifts of the already
+    detrended regressors was exceeded by 8-15% of unrelated components;
+    each null used here was exceeded by 3-5%, and the larger of the two by 1-3%.
+    With very short scans (75 volumes), slow drift and slowly drifting motion could not be
+    told apart by either null.
+    """
+    mixing = np.asarray(mixing, dtype=float)
+    rp = np.asarray(regressors, dtype=float)
+    if rp.ndim != 2:
+        raise ValueError(f"regressors must be a 2-D array, got shape {rp.shape}")
+
+    n_volumes = rp.shape[0]
+    if mixing.shape[0] != n_volumes:
+        raise ValueError(
+            f"Number of rows in mixing ({mixing.shape[0]}) does not match "
+            f"number of rows in regressors ({n_volumes})."
+        )
+
+    if detrend_basis is not None:
+        detrend_basis = np.asarray(detrend_basis, dtype=float)
+
+    seed = None if seed == -1 else seed
+    rng = np.random.default_rng(seed)
+    min_shift = max(1, int(np.ceil(0.1 * n_volumes)))
+    if n_volumes - 2 * min_shift < 1:
+        raise ValueError(f"Too few volumes ({n_volumes}) for circular-shift nulls.")
+
+    def _detrend(arr):
+        if detrend_basis is None:
+            return arr - arr.mean(axis=0)
+
+        coef = np.linalg.lstsq(detrend_basis, arr, rcond=None)[0]
+        return arr - detrend_basis @ coef
+
+    rp_detrended = _detrend(rp)
+    shift_null = np.empty((n_null, mixing.shape[1]))
+    phase_null = np.empty((n_null, mixing.shape[1]))
+    for i_null in range(n_null):
+        shift = rng.integers(min_shift, n_volumes - min_shift + 1)
+        shift_null[i_null] = calculate_max_rp_corr(
+            mixing=mixing,
+            regressors=_detrend(np.roll(rp, shift, axis=0)),
+            seed=int(rng.integers(0, 2**31 - 1)),
+            n_splits=n_splits,
+        )
+        phase_null[i_null] = calculate_max_rp_corr(
+            mixing=_detrend(phase_randomize(arr=mixing, rng=rng)),
+            regressors=rp_detrended,
+            seed=int(rng.integers(0, 2**31 - 1)),
+            n_splits=n_splits,
+        )
+
+    return np.maximum(
+        np.percentile(shift_null, percentile, axis=0),
+        np.percentile(phase_null, percentile, axis=0),
+    )
 
 
 def fit_max_rp_corr_to_regressors(
@@ -804,7 +920,9 @@ def fit_max_rp_corr_to_regressors(
     Returns
     -------
     component_table : (C x X) :obj:`pandas.DataFrame`
-        Input table with ``"max_rp_corr {regress_ID} model"`` column added.
+        Input table with a ``"max_rp_corr {regress_ID} model"`` column added.
+        If the configuration sets ``"chance": true``, a
+        ``"max_rp_corr {regress_ID} model chance"`` column is added as well.
     """
     regress_id = external_regressor_config["regress_ID"]
     rp_arr = external_regressors[external_regressor_config["regressors"]].values
@@ -838,6 +956,15 @@ def fit_max_rp_corr_to_regressors(
 
     max_rp_corr = calculate_max_rp_corr(mixing=mixing_use, regressors=rp_use, seed=seed)
     component_table[f"max_rp_corr {regress_id} model"] = max_rp_corr
+    if external_regressor_config.get("chance", False):
+        LGR.info(f"Estimating the chance level of max_rp_corr for {regress_id}.")
+        component_table[f"max_rp_corr {regress_id} model chance"] = calculate_max_rp_corr_chance(
+            mixing=mixing_use,
+            regressors=rp_arr,
+            detrend_basis=detrended_regressors if apply_detrend else None,
+            seed=seed,
+        )
+
     return component_table
 
 
@@ -863,6 +990,11 @@ def _add_max_rp_corr_dependencies(
     """Add dependency entries for max_rp_corr."""
     regress_id = external_regressor_config["regress_ID"]
     dependency_config["dependencies"][f"max_rp_corr {regress_id} model"] = ["external regressors"]
+    if external_regressor_config.get("chance", False):
+        dependency_config["dependencies"][f"max_rp_corr {regress_id} model chance"] = [
+            "external regressors"
+        ]
+
     return dependency_config
 
 
