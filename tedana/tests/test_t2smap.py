@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from tedana import workflows
-from tedana.tests.utils import get_test_data_path
+from tedana.tests.utils import get_test_data_path, make_test_output_dir
 from tedana.workflows import t2smap as t2smap_cli
 from tedana.workflows import tedana as tedana_cli
 
@@ -459,6 +459,14 @@ class TestT2smap:
         }
         assert confounds["orig"].shape[0] == nb.load(data[0]).shape[3] - dummy_scans
 
+        # One regressor per censored volume is added to the RMSE columns
+        # (input volumes 2 and 4 are post-dummy volumes 1 and 3)
+        assert "rmse_median" in confounds["orig"].columns
+        np.testing.assert_array_equal(
+            confounds["orig"].filter(like="censored_volume_").to_numpy(),
+            [[0, 0], [1, 0], [0, 0], [0, 1]],
+        )
+
         # Retained volumes of the optimally combined data are unchanged as well
         n_vols = nb.load(data[0]).shape[3] - dummy_scans
         retained = np.setdiff1d(
@@ -501,6 +509,29 @@ class TestT2smap:
                 dummy_scans=1,
                 exclude="0:2",
             )
+
+    def test_t2smap_uncensored_rerun_removes_censoring_files(self):
+        """Rerunning without censoring does not leave the earlier run's censoring files."""
+        test_dir = make_test_output_dir("t2smap-uncensored-rerun")
+        data_dir = get_test_data_path()
+        data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
+        out_dir = str(test_dir / "out")
+        censoring_files = [
+            op.join(out_dir, f"desc-censoring_timeseries.{ext}") for ext in ("tsv", "json")
+        ]
+        workflows.t2smap_workflow(data, [14.5, 38.5, 62.5], out_dir=out_dir, exclude="2,4")
+        assert all(op.isfile(fname) for fname in censoring_files)
+
+        # Without overwrite, nothing is removed
+        with pytest.raises(RuntimeError, match="does not apply to this run"):
+            workflows.t2smap_workflow(data, [14.5, 38.5, 62.5], out_dir=out_dir)
+
+        assert all(op.isfile(fname) for fname in censoring_files)
+
+        workflows.t2smap_workflow(data, [14.5, 38.5, 62.5], out_dir=out_dir, overwrite=True)
+        assert not any(op.exists(fname) for fname in censoring_files)
+        confounds = pd.read_table(op.join(out_dir, "desc-confounds_timeseries.tsv"))
+        assert confounds.filter(like="censored_volume_").empty
 
     def test_t2smap_censoring_table_msec_tr(self, tmp_path):
         """The censoring table's times are in seconds even if the header uses msec."""

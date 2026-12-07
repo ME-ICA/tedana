@@ -499,7 +499,6 @@ def t2smap_workflow(
             f"Excluding {n_censored} volumes from mask generation and T2*/S0 estimation "
             f"(input volume indices: {(np.flatnonzero(~sample_mask) + dummy_scans).tolist()})"
         )
-        data_without_excluded_vols = data_cat[:, :, sample_mask]
 
         tr = utils.get_tr_seconds(ref_img)
         if tr is None:
@@ -517,11 +516,14 @@ def t2smap_workflow(
             "censoring json",
         )
     else:
-        data_without_excluded_vols = data_cat.copy()
+        # An earlier run in this directory may have been censored
+        io_generator.remove_stale_file("censoring tsv")
+        io_generator.remove_stale_file("censoring json")
 
     # Create an adaptive mask with at least 1 good echo, for denoising
+    # (from retained volumes only when censoring)
     mask_denoise, masksum_denoise = utils.make_adaptive_mask(
-        data_without_excluded_vols,
+        data_cat[:, :, sample_mask] if censoring else data_cat,
         n_independent_echos=n_independent_echos,
         threshold=1,
         methods=masktype,
@@ -546,11 +548,15 @@ def t2smap_workflow(
         masksum_denoise=masksum_denoise,
         interpolate_failing_voxels=interpolate_failing_voxels,
         io_generator=io_generator,
-        data_without_excluded_vols=data_without_excluded_vols,
         n_threads=n_threads,
         backend=backend,
         sample_mask=fit_sample_mask,
     )
+    if censoring:
+        io_generator.add_df_to_file(
+            utils.make_censoring_regressors(sample_mask),
+            "confounds tsv",
+        )
 
     LGR.info("Computing optimal combination")
     # optimally combine data, including the ignored volumes
