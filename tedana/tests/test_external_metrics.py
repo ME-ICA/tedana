@@ -11,7 +11,11 @@ import pytest
 from tedana import utils
 from tedana.io import load_json
 from tedana.metrics import external
-from tedana.tests.utils import data_for_testing_info, download_test_data
+from tedana.tests.utils import (
+    data_for_testing_info,
+    download_test_data,
+    make_test_output_dir,
+)
 
 THIS_DIR = op.dirname(op.abspath(__file__))
 LGR = logging.getLogger("GENERAL")
@@ -453,8 +457,9 @@ def _single_f_model_config(statistic="F"):
     ]
 
 
-def test_load_validate_external_regressors_constant_after_censoring(tmp_path):
+def test_load_validate_external_regressors_constant_after_censoring():
     """F-test regressors that only vary at censored volumes raise an informative error."""
+    test_dir = make_test_output_dir("external-regressors-constant-after-censoring")
     n_vols, dummy_scans = 40, 2
     sample_mask = np.ones(n_vols, dtype=bool)
     sample_mask[[10, 11]] = False
@@ -467,7 +472,7 @@ def test_load_validate_external_regressors_constant_after_censoring(tmp_path):
     )
     # The only event is during the censored volumes
     regressors.loc[[10 + dummy_scans, 11 + dummy_scans], "task"] = 1
-    fname = str(tmp_path / "regressors.tsv")
+    fname = str(test_dir / "regressors.tsv")
     regressors.to_csv(fname, sep="\t", index=False)
 
     def _load(statistic="F", sample_mask=None):

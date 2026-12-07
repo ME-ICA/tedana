@@ -18,7 +18,7 @@ from tedana.reporting.static_figures import (
     _shade_censored_volumes,
     plot_external_regressors,
 )
-from tedana.tests.utils import get_test_data_path
+from tedana.tests.utils import get_test_data_path, make_test_output_dir
 from tedana.workflows import tedana as tedana_cli
 from tedana.workflows.tedana import _check_censoring_options, tedana_workflow
 
@@ -246,22 +246,23 @@ def test_check_censoring_options_allowed():
     _check_censoring_options(gscontrol=[None])
 
 
-def test_tedana_censoring_rejects_gscontrol(tmp_path):
+def test_tedana_censoring_rejects_gscontrol():
     """tedana --exclude fails early with global signal control."""
+    test_dir = make_test_output_dir("censoring-rejects-gscontrol")
     data_dir = get_test_data_path()
     data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
     with pytest.raises(ValueError, match="--gscontrol gsr is not yet supported"):
         tedana_workflow(
             data,
             [14.5, 38.5, 62.5],
-            out_dir=str(tmp_path),
+            out_dir=str(test_dir),
             exclude="2",
             gscontrol=["gsr"],
         )
 
     # Malformed exclude strings fail before anything else
     with pytest.raises(ValueError, match="is empty"):
-        tedana_workflow(data, [14.5, 38.5, 62.5], out_dir=str(tmp_path), exclude="3:2")
+        tedana_workflow(data, [14.5, 38.5, 62.5], out_dir=str(test_dir), exclude="3:2")
 
 
 def test_tedana_cli_exclude_option():
@@ -334,8 +335,9 @@ def test_shade_censored_volumes():
 
 
 @pytest.mark.parametrize("censor", [False, True])
-def test_plot_external_regressors(tmp_path, censor):
+def test_plot_external_regressors(censor):
     """The external regressor plot has one panel per regressor and shades censored volumes."""
+    test_dir = make_test_output_dir(f"plot-external-regressors-censor-{censor}")
     rng = np.random.default_rng(0)
     regressors = pd.DataFrame(rng.standard_normal((30, 3)), columns=["trans_x", "rot_y", "csf"])
     sample_mask = None
@@ -343,7 +345,7 @@ def test_plot_external_regressors(tmp_path, censor):
         sample_mask = np.ones(30, dtype=bool)
         sample_mask[[4, 5, 20]] = False
 
-    out_file = tmp_path / "external_regressors_timeseries.svg"
+    out_file = test_dir / "external_regressors_timeseries.svg"
     plot_external_regressors(
         external_regressors=regressors,
         out_file=str(out_file),

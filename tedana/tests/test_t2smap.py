@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 
 from tedana import workflows
-from tedana.tests.utils import get_test_data_path
+from tedana.tests.utils import get_test_data_path, make_test_output_dir
 from tedana.workflows import t2smap as t2smap_cli
 from tedana.workflows import tedana as tedana_cli
 
@@ -510,11 +510,12 @@ class TestT2smap:
                 exclude="0:2",
             )
 
-    def test_t2smap_uncensored_rerun_removes_censoring_files(self, tmp_path):
+    def test_t2smap_uncensored_rerun_removes_censoring_files(self):
         """Rerunning without censoring does not leave the earlier run's censoring files."""
+        test_dir = make_test_output_dir("t2smap-uncensored-rerun")
         data_dir = get_test_data_path()
         data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
-        out_dir = str(tmp_path / "out")
+        out_dir = str(test_dir / "out")
         censoring_files = [
             op.join(out_dir, f"desc-censoring_timeseries.{ext}") for ext in ("tsv", "json")
         ]

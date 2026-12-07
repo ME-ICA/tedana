@@ -16,6 +16,7 @@ from tedana import reporting
 from tedana.reporting import html_report
 from tedana.tests.test_external_metrics import sample_mixing_matrix
 from tedana.tests.test_selection_utils import sample_selector
+from tedana.tests.utils import make_test_output_dir
 
 
 def test_smoke_trim_edge_zeros():
@@ -716,8 +717,9 @@ def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
     assert figures == ["desc-ICA_stat-varexp_statmap.svg"]
 
 
-def test_write_variance_explained_maps_censoring(tmp_path):
+def test_write_variance_explained_maps_censoring():
     """With a sample mask, the maps describe the retained volumes only."""
+    test_dir = make_test_output_dir("variance-explained-maps-censoring")
     data, mixing = _orthogonal_decomposition(n_voxels=40)
     n_vols = data.shape[1]
     sample_mask = np.ones(n_vols, dtype=bool)
@@ -726,7 +728,7 @@ def test_write_variance_explained_maps_censoring(tmp_path):
     component_table = pd.DataFrame(
         {"classification": ["accepted", "rejected", "accepted", "rejected"]}
     )
-    io_generator = _varexp_io_generator(tmp_path, n_voxels=data.shape[0])
+    io_generator = _varexp_io_generator(test_dir, n_voxels=data.shape[0])
 
     # As in the workflow, the PCA mixing matrix is n/a at censored volumes
     pca_mixing = mixing.copy()
