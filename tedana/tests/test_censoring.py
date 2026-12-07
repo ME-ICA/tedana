@@ -18,7 +18,7 @@ from tedana.reporting.static_figures import (
     _shade_censored_volumes,
     plot_external_regressors,
 )
-from tedana.tests.utils import get_test_data_path
+from tedana.tests.utils import get_test_data_path, make_test_output_dir
 from tedana.workflows import tedana as tedana_cli
 from tedana.workflows.tedana import tedana_workflow
 
@@ -234,12 +234,13 @@ def test_denoise_ts_censored():
         np.testing.assert_array_equal(got, exp)
 
 
-def test_tedana_censoring_malformed_exclude(tmp_path):
+def test_tedana_censoring_malformed_exclude():
     """Malformed exclude strings fail before anything else."""
+    test_dir = make_test_output_dir("censoring-malformed-exclude")
     data_dir = get_test_data_path()
     data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
     with pytest.raises(ValueError, match="is empty"):
-        tedana_workflow(data, [14.5, 38.5, 62.5], out_dir=str(tmp_path), exclude="3:2")
+        tedana_workflow(data, [14.5, 38.5, 62.5], out_dir=str(test_dir), exclude="3:2")
 
 
 def test_tedana_cli_exclude_option():
@@ -312,8 +313,9 @@ def test_shade_censored_volumes():
 
 
 @pytest.mark.parametrize("censor", [False, True])
-def test_plot_external_regressors(tmp_path, censor):
+def test_plot_external_regressors(censor):
     """The external regressor plot has one panel per regressor and shades censored volumes."""
+    test_dir = make_test_output_dir(f"plot-external-regressors-censor-{censor}")
     rng = np.random.default_rng(0)
     regressors = pd.DataFrame(rng.standard_normal((30, 3)), columns=["trans_x", "rot_y", "csf"])
     sample_mask = None
@@ -321,7 +323,7 @@ def test_plot_external_regressors(tmp_path, censor):
         sample_mask = np.ones(30, dtype=bool)
         sample_mask[[4, 5, 20]] = False
 
-    out_file = tmp_path / "external_regressors_timeseries.svg"
+    out_file = test_dir / "external_regressors_timeseries.svg"
     plot_external_regressors(
         external_regressors=regressors,
         out_file=str(out_file),

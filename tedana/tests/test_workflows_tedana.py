@@ -12,6 +12,7 @@ from tedana import decomposition, gscontrol, metrics
 from tedana.decomposition import ica
 from tedana.metrics.external import RegressError
 from tedana.selection.component_selector import ComponentSelector
+from tedana.tests.utils import make_test_output_dir
 from tedana.workflows import tedana_workflow
 from tedana.workflows.ica_reclassify import ica_reclassify_workflow
 
@@ -104,11 +105,12 @@ def _censoring_reported(out_dir):
     }
 
 
-def test_tedana_workflow_uncensored_rerun(tmp_path):
+def test_tedana_workflow_uncensored_rerun():
     """An uncensored rerun in the same directory does not report the old censoring."""
-    files, mask_file = _write_synthetic_data(tmp_path)
-    out_dir = tmp_path / "out"
-    reclassify_dir = tmp_path / "reclassify"
+    test_dir = make_test_output_dir("tedana-uncensored-rerun")
+    files, mask_file = _write_synthetic_data(test_dir)
+    out_dir = test_dir / "out"
+    reclassify_dir = test_dir / "reclassify"
     for exclude, overwrite in (("3,4,20", False), (None, True)):
         tedana_workflow(
             files,
@@ -135,9 +137,10 @@ def test_tedana_workflow_uncensored_rerun(tmp_path):
         assert set(reported.values()) == {exclude is not None}, reported
 
 
-def test_tedana_workflow_censoring_methods_text(tmp_path):
+def test_tedana_workflow_censoring_methods_text():
     """The report says where the censored rows of the mixing matrix came from."""
-    files, mask_file = _write_synthetic_data(tmp_path)
+    test_dir = make_test_output_dir("tedana-censoring-methods-text")
+    files, mask_file = _write_synthetic_data(test_dir)
     kwargs = {
         "mask": mask_file,
         "tedpca": 5,
@@ -145,34 +148,35 @@ def test_tedana_workflow_censoring_methods_text(tmp_path):
         "exclude": "3,4,20",
         "no_reports": True,
     }
-    tedana_workflow(files, TES, out_dir=str(tmp_path / "ica"), **kwargs)
-    mixing_file = str(tmp_path / "ica" / "desc-ICA_mixing.tsv")
+    tedana_workflow(files, TES, out_dir=str(test_dir / "ica"), **kwargs)
+    mixing_file = str(test_dir / "ica" / "desc-ICA_mixing.tsv")
     tedana_workflow(
         files,
         TES,
-        out_dir=str(tmp_path / "mix"),
+        out_dir=str(test_dir / "mix"),
         mixing_file=mixing_file,
         **kwargs,
     )
 
     estimated = "were estimated by regressing those volumes onto the component maps"
     supplied = "were taken from the user-supplied mixing matrix"
-    reports = {label: (tmp_path / label / "report.txt").read_text() for label in ("ica", "mix")}
+    reports = {label: (test_dir / label / "report.txt").read_text() for label in ("ica", "mix")}
     assert estimated in reports["ica"]
     assert supplied not in reports["ica"]
     assert supplied in reports["mix"]
     assert estimated not in reports["mix"]
 
 
-def test_tedana_workflow_regressor_constant_after_censoring(tmp_path):
+def test_tedana_workflow_regressor_constant_after_censoring():
     """A task regressor that is only nonzero at censored volumes fails before the T2* fit."""
-    files, mask_file = _write_synthetic_data(tmp_path)
+    test_dir = make_test_output_dir("tedana-regressor-constant-after-censoring")
+    files, mask_file = _write_synthetic_data(test_dir)
     rng = np.random.default_rng(0)
     regressors = pd.DataFrame({"motion": rng.standard_normal(30), "task": np.zeros(30)})
     regressors.loc[[3, 4], "task"] = 1
-    regressors_file = str(tmp_path / "regressors.tsv")
+    regressors_file = str(test_dir / "regressors.tsv")
     regressors.to_csv(regressors_file, sep="\t", index=False)
-    out_dir = tmp_path / "out"
+    out_dir = test_dir / "out"
     with pytest.raises(RegressError, match=r"\['task'\]"):
         tedana_workflow(
             files,
@@ -189,12 +193,13 @@ def test_tedana_workflow_regressor_constant_after_censoring(tmp_path):
 
 
 @pytest.mark.parametrize("supply_mixing", [False, True])
-def test_tedana_workflow_fits_gsr_data(tmp_path, monkeypatch, supply_mixing):
+def test_tedana_workflow_fits_gsr_data(monkeypatch, supply_mixing):
     """PCA and the component metrics use the data after global signal regression."""
-    files, mask_file = _write_synthetic_data(tmp_path)
+    test_dir = make_test_output_dir(f"tedana-fits-gsr-data-mixing-{supply_mixing}")
+    files, mask_file = _write_synthetic_data(test_dir)
     kwargs = {"mask": mask_file, "tedpca": 5, "maxrestart": 0, "no_reports": True}
     if supply_mixing:
-        mixing_file = str(tmp_path / "mixing.tsv")
+        mixing_file = str(test_dir / "mixing.tsv")
         mixing = np.random.default_rng(1).normal(size=(30, 5))
         pd.DataFrame(mixing).to_csv(mixing_file, sep="\t", index=False)
         kwargs["mixing_file"] = mixing_file
@@ -222,7 +227,7 @@ def test_tedana_workflow_fits_gsr_data(tmp_path, monkeypatch, supply_mixing):
     monkeypatch.setattr(gscontrol, "gscontrol_raw", record_gsr)
     monkeypatch.setattr(decomposition, "tedpca", record_pca)
     monkeypatch.setattr(metrics.collect, "generate_metrics", record_metrics)
-    tedana_workflow(files, TES, out_dir=str(tmp_path / "out"), gscontrol=["gsr"], **kwargs)
+    tedana_workflow(files, TES, out_dir=str(test_dir / "out"), gscontrol=["gsr"], **kwargs)
 
     assert set(fitted) == ({"metrics"} if supply_mixing else {"PCA", "metrics"})
     for data_cat, data_optcom in fitted.values():
@@ -231,10 +236,11 @@ def test_tedana_workflow_fits_gsr_data(tmp_path, monkeypatch, supply_mixing):
         np.testing.assert_array_equal(data_optcom, gsr_outputs[1])
 
 
-def test_tedana_workflow_censoring_verbose(tmp_path):
+def test_tedana_workflow_censoring_verbose():
     """The per-echo outputs keep every volume, including the censored ones."""
-    files, mask_file = _write_synthetic_data(tmp_path)
-    out_dir = tmp_path / "out"
+    test_dir = make_test_output_dir("tedana-censoring-verbose")
+    files, mask_file = _write_synthetic_data(test_dir)
+    out_dir = test_dir / "out"
     tedana_workflow(
         files,
         TES,

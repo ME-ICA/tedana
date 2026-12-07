@@ -496,6 +496,30 @@ def test_load_mask_falls_back_to_compute_epi_mask(monkeypatch):
     assert out_adaptive_mask is None
 
 
+@pytest.mark.parametrize(
+    ("n_vols", "tr", "expected"),
+    [
+        (70, 2.0, 2),  # 140 s
+        (75, 2.0, 3),  # 150 s
+        (300, 2.0, 6),  # 600 s
+        (750, 0.8, 6),  # same duration, different TR
+        (750, np.float32(1.4), 9),  # 1050 s, but the float32 product is just below
+    ],
+)
+def test_get_legendre_dtrank(n_vols, tr, expected):
+    """Ensure that the number of polynomials follows AFNI's duration rule."""
+    assert utils.get_legendre_dtrank(n_vols, tr) == expected
+
+
+def test_get_legendre_dtrank_fails():
+    """Ensure that missing TRs and TRs in milliseconds raise errors."""
+    with pytest.raises(ValueError, match="The TR must be provided"):
+        utils.get_legendre_dtrank(100, None)
+
+    with pytest.raises(ValueError, match="Check that the TR"):
+        utils.get_legendre_dtrank(100, 2000.0)
+
+
 def test_create_legendre_polynomial_basis_set():
     """Checking that accurate Legendre polynomials are created."""
 

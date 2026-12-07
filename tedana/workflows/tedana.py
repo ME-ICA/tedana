@@ -978,7 +978,7 @@ def tedana_workflow(
             data_optcom=data_optcom,
             n_echos=n_echos,
             io_generator=io_generator,
-            tr=utils.get_tr_seconds(io_generator.reference_img),
+            tr=img_t_r,
             sample_mask=fit_sample_mask,
         )
 

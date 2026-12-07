@@ -135,14 +135,7 @@ def gscontrol_raw(
     io_generator.save_file(data_optcom, "has gs combined img")
 
     if dtrank is None:
-        # Round because TRs are stored in headers with limited precision
-        duration = round(float(n_vols * tr), 3)
-        dtrank = 2 + int(duration // 150)
-        if dtrank >= n_vols:
-            raise ValueError(
-                f"Detrending a {duration}-second scan requires {dtrank} polynomials, but there "
-                f"are only {n_vols} volumes. Check that the TR ({tr}) is in seconds."
-            )
+        dtrank = utils.get_legendre_dtrank(n_vols, tr)
 
     # The regression has one coefficient per polynomial, plus one for the global signal
     if sample_mask is not None and np.sum(sample_mask) <= dtrank + 1:
