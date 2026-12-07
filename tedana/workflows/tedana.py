@@ -327,9 +327,11 @@ def _get_parser():
         metavar="INT",
         type=int,
         help=(
-            "Maximum number of attempts for ICA. "
-            "If ICA fails to converge, the fixed seed will be updated and ICA will be run again. "
-            "If convergence is achieved before maxrestart attempts, ICA will finish early. "
+            "Maximum number of times to restart ICA after the first attempt. "
+            "ICA is restarted with a new random seed if it fails to converge or "
+            "if no BOLD components are found. "
+            "Set to 0 to run ICA only once. "
+            "This is only effective when ica_method is set to fastica. "
             "Must be an integer greater than or equal to 0."
         ),
         default=DEFAULT_N_MAX_RESTART,
@@ -580,12 +582,11 @@ def tedana_workflow(
     maxit : :obj:`int`, optional
         Maximum number of iterations for ICA. Default is 500.
     maxrestart : :obj:`int`, optional
-        Maximum number of restarted decompositions to perform with different random seeds if ICA
-        fails to converge or if no accepted components are found.
-        If no accepted components are found, the fixed seed will be updated and ICA will be run
-        again.
-        If convergence is achieved before maxrestart attempts, ICA will finish early.
-        ICA will stop running if there is convergence prior to reaching this limit.
+        Maximum number of times to restart ICA after the first attempt.
+        ICA is restarted with a new random seed if it fails to converge or if no BOLD components
+        are found.
+        Set to 0 to run ICA only once.
+        This is only effective when 'ica_method' is set to 'fastica'.
         Default is 10.
     tedort : :obj:`bool`, optional
         Orthogonalize rejected components w.r.t. accepted ones prior to
@@ -781,6 +782,9 @@ def tedana_workflow(
             "to correct your TR to the value it should be."
         )
 
+    # Use the header's time units, since img_t_r may not be in seconds
+    tr = utils.get_tr_seconds(io_generator.reference_img)
+
     if mixing_file is not None and op.isfile(mixing_file):
         mixing_file = op.abspath(mixing_file)
         # Allow users to re-run on same folder
@@ -870,6 +874,7 @@ def tedana_workflow(
             data_optcom=data_optcom,
             n_echos=n_echos,
             io_generator=io_generator,
+            tr=tr,
         )
 
     fout = io_generator.save_file(data_optcom, "combined img")
@@ -922,8 +927,7 @@ def tedana_workflow(
                 maxrestart=(maxrestart - n_restarts),
                 n_threads=n_threads,
             )
-            metric_seed = seed
-            seed += 1
+            # The seed increases by one with every restart
             n_restarts = seed - fixed_seed
 
             # Estimate betas and compute selection metrics for mixing matrix
@@ -944,11 +948,11 @@ def tedana_workflow(
                 n_independent_echos=n_independent_echos,
                 io_generator=io_generator,
                 label="ICA",
-                tr=img_t_r,
+                tr=tr,
                 metrics=necessary_metrics,
                 external_regressors=external_regressors,
                 external_regressor_config=selector.tree["external_regressor_config"],
-                seed=metric_seed,
+                seed=seed,
             )
             LGR.info("Selecting components from ICA results")
             selector = selection.automatic_selection(
@@ -971,6 +975,8 @@ def tedana_workflow(
                     keep_restarting = False
                 else:
                     LGR.warning("No BOLD components found. Re-attempting ICA.")
+                    seed += 1
+                    n_restarts += 1
                     # If we're going to restart, temporarily allow force overwrite
                     io_generator.overwrite = True
                     # Create a re-initialized selector object if rerunning
@@ -1006,7 +1012,7 @@ def tedana_workflow(
             n_independent_echos=n_independent_echos,
             io_generator=io_generator,
             label="ICA",
-            tr=img_t_r,
+            tr=tr,
             metrics=necessary_metrics,
             external_regressors=external_regressors,
             external_regressor_config=selector.tree["external_regressor_config"],
@@ -1099,6 +1105,16 @@ def tedana_workflow(
         mixing=mixing,
         io_generator=io_generator,
         mixing_orig=mixing_orig if tedort else None,
+    )
+
+    # Write out voxel-wise maps of the variance explained by the PCA and ICA decompositions
+    reporting.quality_metrics.write_variance_explained_maps(
+        data_optcom=data_optcom,
+        mixing=mixing,
+        component_table=component_table,
+        mask=mask_denoise,
+        io_generator=io_generator,
+        include_pca=mixing_file is None,
     )
 
     if "mir" in gscontrol:
@@ -1218,6 +1234,8 @@ def tedana_workflow(
                 reporting.static_figures.plot_decay_variance(
                     io_generator=io_generator,
                 )
+
+        reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
 
         if gscontrol:
             reporting.static_figures.plot_gscontrol(

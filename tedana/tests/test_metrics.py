@@ -97,6 +97,7 @@ def test_smoke_generate_metrics(testdata1):
         tes=testdata1["tes"],
         io_generator=testdata1["generator"],
         label="ICA",
+        tr=2.0,
         external_regressors=external_regressors,
         external_regressor_config=external_regressor_config_expanded,
         metrics=metrics,

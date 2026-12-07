@@ -27,6 +27,8 @@ jobs:
   test:
     runs-on: ${{ matrix.os }}
     strategy:
+      # Let the other jobs finish if a new release on PyPI breaks the pypi job.
+      fail-fast: false
       matrix:
         os: ['ubuntu-latest']
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
@@ -35,6 +37,11 @@ jobs:
           - os: ubuntu-latest
             python-version: '3.10'
             dependencies: 'min'
+          # Resolve the newest dependencies from PyPI instead of using uv.lock, like a fresh
+          # pip install does.
+          - os: ubuntu-latest
+            python-version: '3.14'
+            dependencies: 'pypi'
 
     env:
       DEPENDS: ${{ matrix.dependencies }}
@@ -45,7 +52,7 @@ jobs:
           submodules: recursive
           fetch-depth: 0
       - name: Install the latest version of uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v7.1.0
         with:
@@ -58,7 +65,7 @@ jobs:
       - name: Show tox config
         run: tox c
       # Unit tests load the three-echo dataset from OSF, so cache it between runs.
-      # The min environment installs tedana non-editably, so its tests look for the
+      # The min and pypi environments install tedana non-editably, so their tests look for the
       # data elsewhere and do not benefit from this cache.
       - name: Cache test data
         uses: actions/cache@v6.1.0

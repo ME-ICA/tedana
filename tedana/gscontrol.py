@@ -1,6 +1,7 @@
 """Global signal control methods."""
 
 import logging
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -18,15 +19,15 @@ def gscontrol_raw(
     data_optcom: np.ndarray,
     n_echos: int,
     io_generator: io.OutputGenerator,
-    dtrank: int = 4,
+    tr: float,
+    dtrank: Optional[int] = None,
 ):
     """Remove global signal from individual echo ``data_cat`` and ``data_optcom`` time series.
 
     This function uses the spatial global signal estimation approach to
     to removal global signal out of individual echo time series datasets. The
     spatial global signal is estimated from the optimally combined data after
-    detrending with a Legendre polynomial basis of ``order = 0`` and
-    ``degree = dtrank``.
+    detrending with the first ``dtrank`` Legendre polynomials.
 
     Parameters
     ----------
@@ -39,9 +40,13 @@ def gscontrol_raw(
         Number of echos in data. Should be the same as ``E`` dimension of ``data_cat``
     io_generator : :obj:`tedana.io.OutputGenerator`
         The output generator for this workflow
-    dtrank : :obj:`int`, optional
-        Specifies degree of Legendre polynomial basis function for estimating
-        spatial global signal. Default: 4
+    tr : :obj:`float`
+        Repetition time, in seconds. Used to choose ``dtrank`` when it is None.
+    dtrank : :obj:`int` or None, optional
+        Number of Legendre polynomials used for detrending, including the constant,
+        so the highest polynomial order is ``dtrank - 1``.
+        If None, the highest order is ``1 + floor(duration / 150)``,
+        where duration is the length of the scan in seconds. Default: None
 
     Returns
     -------
@@ -88,8 +93,18 @@ def gscontrol_raw(
 
     io_generator.save_file(data_optcom, "has gs combined img")
 
+    n_vols = data_optcom.shape[-1]
+    if dtrank is None:
+        dtrank = utils.get_legendre_dtrank(n_vols, tr)
+
+    LGR.info(f"Detrending with Legendre polynomials up to order {dtrank - 1}")
+    RepLGR.info(
+        "The global signal was estimated after detrending the optimally combined data with "
+        f"Legendre polynomials up to order {dtrank - 1}."
+    )
+
     # Legendre polynomial basis for denoising
-    legendre_arr = utils.create_legendre_polynomial_basis_set(data_optcom.shape[-1], dtrank=dtrank)
+    legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=dtrank)
 
     # compute mean, std, mask local to this function
     # inefficient, but makes this function a bit more modular
@@ -102,7 +117,7 @@ def gscontrol_raw(
 
     # Detrend the data using the Legendre basis functions
     betas = np.linalg.lstsq(legendre_arr, data_optcom_masked.T, rcond=None)[0]
-    optcom_detr = data_optcom_masked - np.dot(betas.T, legendre_arr.T)[0]
+    optcom_detr = data_optcom_masked - np.dot(betas.T, legendre_arr.T)
 
     # The spatial global signal is the minimum of the detrended data
     gs_spatial = (optcom_detr).min(axis=1)
