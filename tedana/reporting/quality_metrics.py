@@ -186,6 +186,7 @@ def write_variance_explained_maps(
     mask,
     io_generator,
     include_pca=True,
+    sample_mask=None,
 ):
     """Write voxel-wise maps of the percent variance explained by the decompositions.
 
@@ -204,6 +205,9 @@ def write_variance_explained_maps(
     include_pca : bool, optional
         Whether to also write the PCA map, which requires the "PCA mixing tsv" and
         "PCA metrics tsv" outputs. Default is True.
+    sample_mask : (T,) :obj:`numpy.ndarray` of bool or None, optional
+        Volumes to use (True = retained, False = censored).
+        If None, all volumes are used. Default is None.
 
     Notes
     -----
@@ -212,6 +216,9 @@ def write_variance_explained_maps(
     The PCA map uses the PCA components that were retained for ICA.
     """
     data = data_optcom[mask, :]
+    if sample_mask is not None:
+        data = data[:, sample_mask]
+        mixing = mixing[sample_mask, :]
 
     ica_maps = calculate_variance_explained_maps(data, mixing, component_table)
     keys = {
@@ -225,6 +232,10 @@ def write_variance_explained_maps(
 
     if include_pca:
         pca_mixing = pd.read_table(io_generator.get_name("PCA mixing tsv")).to_numpy()
+        if sample_mask is not None:
+            # The PCA mixing matrix is n/a at censored volumes
+            pca_mixing = pca_mixing[sample_mask, :]
+
         pca_table = pd.read_table(io_generator.get_name("PCA metrics tsv"))
         retained = (pca_table["classification"] == "accepted").to_numpy()
         pca_maps = calculate_variance_explained_maps(data, pca_mixing[:, retained])

@@ -441,3 +441,25 @@ def test_generate_metrics_frequency_metrics(testdata1):
     kwargs["metrics"] = ["PHF"]
     with pytest.raises(ValueError, match="tr must be provided to compute the PHF metric"):
         collect.generate_metrics(**kwargs)
+
+    # With censoring, the data and mixing matrix hold only the retained volumes,
+    # and PHF uses the sample mask to place them on the full time grid.
+    # At TR 2 s, the five-volume grid has bins at 0.1 and 0.2 Hz, on either side of the cutoff.
+    tr = 2.0
+    sample_mask = np.ones(testdata1["mixing"].shape[0], dtype=bool)
+    sample_mask[[1, 2]] = False
+    kwargs["data_cat"] = kwargs["data_cat"][..., sample_mask]
+    kwargs["data_optcom"] = kwargs["data_optcom"][:, sample_mask]
+    kwargs["mixing"] = testdata1["mixing"][sample_mask]
+    component_table, new_mixing = collect.generate_metrics(
+        tr=tr,
+        sample_mask=sample_mask,
+        **kwargs,
+    )
+    censored_phf = component_table["PHF"].to_numpy()
+    np.testing.assert_allclose(
+        censored_phf,
+        calculate_phf(mixing=new_mixing, tr=tr, sample_mask=sample_mask),
+    )
+    assert np.all(np.isfinite(censored_phf))
+    assert not np.allclose(censored_phf, calculate_phf(mixing=new_mixing, tr=tr))
