@@ -97,6 +97,7 @@ API
    tedica
    ica.r_ica
    ica.f_ica
+   ica.damped_fastica
 
 
 .. _api_metrics_ref:
