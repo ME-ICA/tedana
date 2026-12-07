@@ -26,6 +26,8 @@ LOGGER = logging.getLogger(__name__)
 # Added a testing logger to output whether or not testing data were downlaoded
 TestLGR = logging.getLogger("TESTING")
 
+FOUR_ECHO_TES = [11.8, 28.04, 44.28, 60.52]
+
 
 def check_integration_outputs(
     fname,
@@ -296,47 +298,44 @@ def test_integration_four_echo(skip_integration):
     }
 
 
-def test_integration_three_echo(skip_integration, caplog):
-    """Integration test of the full tedana workflow with the CLI using three-echo test data."""
+def _four_echo_files(test_data_path):
+    """Return the paths to the four-echo test data, one file per echo."""
+    prepend = f"{test_data_path}/sub-PILOT_ses-01_task-localizerDetection_run-01_echo-"
+    suffix = "_space-sbref_desc-preproc_bold+orig.HEAD"
+    return [f"{prepend}{i_echo + 1}{suffix}" for i_echo in range(len(FOUR_ECHO_TES))]
 
-    if skip_integration:
-        pytest.skip("Skipping three-echo integration test")
 
-    test_data_path, osf_id = data_for_testing_info("three-echo")
-    out_dir = os.path.abspath(os.path.join(test_data_path, "../../outputs/three-echo"))
+def _write_four_echo_censoring_inputs(base_dir, censored):
+    """Write float32 copies of the four-echo data, without and with spikes at censored volumes.
 
-    if os.path.exists(out_dir):
-        shutil.rmtree(out_dir)
+    The copies are float32, so the retained volumes are bit-identical between the two inputs.
 
-    # download data and run the test
+    Returns
+    -------
+    inputs : dict
+        Lists of the echo files for the original ("orig") and spiked ("spiked") data.
+    n_vols : int
+        Number of volumes.
+    """
+    test_data_path, osf_id = data_for_testing_info("four-echo")
     download_test_data(osf_id, test_data_path)
+    inputs = {"orig": [], "spiked": []}
+    for i_echo, in_file in enumerate(_four_echo_files(test_data_path)):
+        in_img = nb.load(in_file)
+        arr = in_img.get_fdata(dtype=np.float32)
+        spiked_arr = arr.copy()
+        spiked_arr[..., censored] = spiked_arr[..., censored] * 20 + 1e5
+        for label, data in (("orig", arr), ("spiked", spiked_arr)):
+            out_img = nb.Nifti1Image(data, in_img.affine)
+            out_img.header.set_zooms(in_img.header.get_zooms())
+            out_img.header.set_xyzt_units("mm", "sec")
+            inputs[label].append(op.join(base_dir, f"{label}_echo-{i_echo + 1}.nii"))
+            out_img.to_filename(inputs[label][-1])
 
-    args = [
-        "-d",
-        f"{test_data_path}/three_echo_Cornell_zcat.nii.gz",
-        "-e",
-        "14.5",
-        "38.5",
-        "62.5",
-        "--out-dir",
-        out_dir,
-        "--lowmem",
-        "--tedpca",
-        "mdl",
-    ]
-    tedana_cli._main(args)
-
-    # Check that a deprecation warning about z-concatenated data is shown
-    assert "DEPRECATION WARNING" in caplog.text
-
-    # compare the generated output files
-    fn = files("tedana") / "tests/data/cornell_three_echo_outputs.txt"
-    check_integration_outputs(
-        fn, out_dir, max_expected_comp=64, extra_expected_files=["tedana_call.sh"]
-    )
+    return inputs, arr.shape[3]
 
 
-def test_integration_three_echo_censoring(skip_integration):
+def test_integration_four_echo_censoring(skip_integration):
     """Censored volumes cannot affect any tedana estimate, and survive reclassification.
 
     tedana is run twice with the same censoring: on the original data, and on a copy
@@ -344,44 +343,28 @@ def test_integration_three_echo_censoring(skip_integration):
     from the retained volumes must be identical between the two runs.
     """
     if skip_integration:
-        pytest.skip("Skipping three-echo censoring integration test")
+        pytest.skip("Skipping four-echo censoring integration test")
 
-    test_data_path, osf_id = data_for_testing_info("three-echo")
-    base_dir = op.abspath(op.join(test_data_path, "../../outputs/three-echo-censoring"))
+    test_data_path, _ = data_for_testing_info("four-echo")
+    base_dir = op.abspath(op.join(test_data_path, "../../outputs/four-echo-censoring"))
     if op.exists(base_dir):
         shutil.rmtree(base_dir)
 
     os.makedirs(base_dir)
-    download_test_data(osf_id, test_data_path)
-    in_file = f"{test_data_path}/three_echo_Cornell_zcat.nii.gz"
-
-    in_img = nb.load(in_file)
-    n_vols = in_img.shape[3]
-    censored = np.array([5, 6, 7, 40, 41, n_vols - 1])
+    censored = np.array([5, 6, 7, 40, 41, 74])
+    inputs, n_vols = _write_four_echo_censoring_inputs(base_dir, censored)
+    assert censored.max() == n_vols - 1
     exclude = ",".join(str(i) for i in censored)
     sample_mask = np.ones(n_vols, dtype=bool)
     sample_mask[censored] = False
-
-    # Float32 copies, so the retained volumes are bit-identical between the two inputs
-    header = in_img.header.copy()
-    header.set_data_dtype(np.float32)
-    arr = in_img.get_fdata(dtype=np.float32)
-    spiked_arr = arr.copy()
-    spiked_arr[..., censored] = spiked_arr[..., censored] * 20 + 1e5
-    inputs = {}
-    for label, data in (("orig", arr), ("spiked", spiked_arr)):
-        inputs[label] = op.join(base_dir, f"{label}_zcat.nii.gz")
-        nb.Nifti1Image(data, in_img.affine, header).to_filename(inputs[label])
 
     out_dirs = {label: op.join(base_dir, f"out_{label}") for label in inputs}
     for label in ("orig", "spiked"):
         args = [
             "-d",
-            inputs[label],
+            *inputs[label],
             "-e",
-            "14.5",
-            "38.5",
-            "62.5",
+            *(str(te) for te in FOUR_ECHO_TES),
             "--out-dir",
             out_dirs[label],
             "--tedpca",
@@ -483,48 +466,37 @@ def test_integration_three_echo_censoring(skip_integration):
     assert nb.load(op.join(reclassify_dir, "desc-denoised_bold.nii.gz")).shape[3] == n_vols
 
 
-def test_integration_three_echo_censoring_mapca(skip_integration):
+def test_integration_four_echo_censoring_mapca(skip_integration):
     """The default moving-average PCA (aic) is fit on retained volumes only.
 
-    As in test_integration_three_echo_censoring, tedana is run on the original data and
+    As in test_integration_four_echo_censoring, tedana is run on the original data and
     on a copy with huge spikes in the censored volumes; the maPCA criteria and the PCA
     mixing matrix at retained volumes must not change.
     """
     if skip_integration:
-        pytest.skip("Skipping three-echo maPCA censoring integration test")
+        pytest.skip("Skipping four-echo maPCA censoring integration test")
 
-    test_data_path, osf_id = data_for_testing_info("three-echo")
-    base_dir = op.abspath(op.join(test_data_path, "../../outputs/three-echo-censoring-mapca"))
+    test_data_path, _ = data_for_testing_info("four-echo")
+    base_dir = op.abspath(op.join(test_data_path, "../../outputs/four-echo-censoring-mapca"))
     if op.exists(base_dir):
         shutil.rmtree(base_dir)
 
     os.makedirs(base_dir)
-    download_test_data(osf_id, test_data_path)
-    in_img = nb.load(f"{test_data_path}/three_echo_Cornell_zcat.nii.gz")
-    n_vols = in_img.shape[3]
-    censored = np.array([5, 6, 7, 40, 41, n_vols - 1])
+    censored = np.array([5, 6, 7, 40, 41, 74])
+    inputs, n_vols = _write_four_echo_censoring_inputs(base_dir, censored)
     sample_mask = np.ones(n_vols, dtype=bool)
     sample_mask[censored] = False
 
-    header = in_img.header.copy()
-    header.set_data_dtype(np.float32)
-    arr = in_img.get_fdata(dtype=np.float32)
-    spiked_arr = arr.copy()
-    spiked_arr[..., censored] = spiked_arr[..., censored] * 20 + 1e5
     out_dirs = {}
-    for label, data in (("orig", arr), ("spiked", spiked_arr)):
-        in_file = op.join(base_dir, f"{label}_zcat.nii.gz")
-        nb.Nifti1Image(data, in_img.affine, header).to_filename(in_file)
+    for label, in_files in inputs.items():
         out_dirs[label] = op.join(base_dir, f"out_{label}")
         # Default --tedpca (aic)
         tedana_cli._main(
             [
                 "-d",
-                in_file,
+                *in_files,
                 "-e",
-                "14.5",
-                "38.5",
-                "62.5",
+                *(str(te) for te in FOUR_ECHO_TES),
                 "--out-dir",
                 out_dirs[label],
                 "--exclude",
@@ -562,6 +534,107 @@ def test_integration_three_echo_censoring_mapca(skip_integration):
             pca_results["orig"][criterion]["curve"],
             rtol=1e-6,
         )
+
+
+@pytest.mark.parametrize(
+    "tree_name, metric_columns",
+    [
+        (
+            "demo_external_regressors_motion_task_models",
+            ["Fstat nuisance model", "pval task model", "R2stat nuisance Motion partial model"],
+        ),
+        ("demo_external_aroma", ["max_rp_corr motion model", "HFC"]),
+    ],
+)
+def test_integration_four_echo_external_regressors_censoring(
+    skip_integration,
+    tree_name,
+    metric_columns,
+):
+    """External regressor metrics run with censoring, on retained volumes only.
+
+    The four-echo and three-echo data both have 75 volumes, so the three-echo regressors
+    fit the four-echo data. Only whether the metrics can be computed is checked.
+    """
+    if skip_integration:
+        pytest.skip("Skipping four-echo external regressors censoring integration test")
+
+    test_data_path, osf_id = data_for_testing_info("four-echo")
+    download_test_data(osf_id, test_data_path)
+    external_file = files("tedana") / "tests/data/external_regress_Ftest_3echo.tsv"
+    n_vols = len(pd.read_table(external_file))
+    censored = np.array([5, 6, 7, 40, 41, n_vols - 1])
+
+    out_dir = op.abspath(
+        op.join(test_data_path, f"../../outputs/four-echo-external-censoring-{tree_name}")
+    )
+    if op.exists(out_dir):
+        shutil.rmtree(out_dir)
+
+    tedana_cli.tedana_workflow(
+        data=_four_echo_files(test_data_path),
+        tes=FOUR_ECHO_TES,
+        out_dir=out_dir,
+        tree=files("tedana") / f"resources/decision_trees/{tree_name}.json",
+        external_regressors=external_file,
+        mixing_file=op.join(test_data_path, "desc-ICA_mixing_static.tsv"),
+        tedpca="kundu",
+        exclude=",".join(str(i) for i in censored),
+        low_mem=True,
+    )
+
+    metrics_table = pd.read_table(op.join(out_dir, "desc-tedana_metrics.tsv"))
+    for column in metric_columns:
+        assert np.isfinite(metrics_table[column]).all(), column
+
+    correlation_columns = [
+        c for c in metrics_table.columns if c.startswith("external regressor correlation")
+    ]
+    assert correlation_columns
+    assert np.isfinite(metrics_table[correlation_columns].to_numpy()).all()
+    assert op.isfile(op.join(out_dir, "figures", "confound_correlations.svg"))
+    assert op.isfile(op.join(out_dir, "figures", "external_regressors_timeseries.svg"))
+    assert op.isfile(op.join(out_dir, "desc-censoring_timeseries.tsv"))
+
+
+def test_integration_three_echo(skip_integration, caplog):
+    """Integration test of the full tedana workflow with the CLI using three-echo test data."""
+
+    if skip_integration:
+        pytest.skip("Skipping three-echo integration test")
+
+    test_data_path, osf_id = data_for_testing_info("three-echo")
+    out_dir = os.path.abspath(os.path.join(test_data_path, "../../outputs/three-echo"))
+
+    if os.path.exists(out_dir):
+        shutil.rmtree(out_dir)
+
+    # download data and run the test
+    download_test_data(osf_id, test_data_path)
+
+    args = [
+        "-d",
+        f"{test_data_path}/three_echo_Cornell_zcat.nii.gz",
+        "-e",
+        "14.5",
+        "38.5",
+        "62.5",
+        "--out-dir",
+        out_dir,
+        "--lowmem",
+        "--tedpca",
+        "mdl",
+    ]
+    tedana_cli._main(args)
+
+    # Check that a deprecation warning about z-concatenated data is shown
+    assert "DEPRECATION WARNING" in caplog.text
+
+    # compare the generated output files
+    fn = files("tedana") / "tests/data/cornell_three_echo_outputs.txt"
+    check_integration_outputs(
+        fn, out_dir, max_expected_comp=64, extra_expected_files=["tedana_call.sh"]
+    )
 
 
 def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
@@ -784,63 +857,6 @@ def test_integration_three_echo_aroma_external(skip_integration):
         mixing_file=f"{test_data_path}/desc_ICA_mixing_static.tsv",
         low_mem=True,
     )
-
-
-@pytest.mark.parametrize(
-    "tree_name, metric_columns",
-    [
-        (
-            "demo_external_regressors_motion_task_models",
-            ["Fstat nuisance model", "pval task model", "R2stat nuisance Motion partial model"],
-        ),
-        ("demo_external_aroma", ["max_rp_corr motion model", "HFC"]),
-    ],
-)
-def test_integration_three_echo_external_regressors_censoring(
-    skip_integration,
-    tree_name,
-    metric_columns,
-):
-    """External regressor metrics run with censoring, on retained volumes only."""
-    if skip_integration:
-        pytest.skip("Skipping three-echo external regressors censoring integration test")
-
-    test_data_path, osf_id = data_for_testing_info("three-echo")
-    download_test_data(osf_id, test_data_path)
-    external_file = files("tedana") / "tests/data/external_regress_Ftest_3echo.tsv"
-    n_vols = len(pd.read_table(external_file))
-    censored = np.array([5, 6, 7, 40, 41, n_vols - 1])
-
-    out_dir = op.abspath(
-        op.join(test_data_path, f"../../outputs/three-echo-external-censoring-{tree_name}")
-    )
-    if op.exists(out_dir):
-        shutil.rmtree(out_dir)
-
-    tedana_cli.tedana_workflow(
-        data=f"{test_data_path}/three_echo_Cornell_zcat.nii.gz",
-        tes=[14.5, 38.5, 62.5],
-        out_dir=out_dir,
-        tree=files("tedana") / f"resources/decision_trees/{tree_name}.json",
-        external_regressors=external_file,
-        mixing_file=f"{test_data_path}/desc_ICA_mixing_static.tsv",
-        tedpca="kundu",
-        exclude=",".join(str(i) for i in censored),
-        low_mem=True,
-    )
-
-    metrics_table = pd.read_table(op.join(out_dir, "desc-tedana_metrics.tsv"))
-    for column in metric_columns:
-        assert np.isfinite(metrics_table[column]).all(), column
-
-    correlation_columns = [
-        c for c in metrics_table.columns if c.startswith("external regressor correlation")
-    ]
-    assert correlation_columns
-    assert np.isfinite(metrics_table[correlation_columns].to_numpy()).all()
-    assert op.isfile(op.join(out_dir, "figures", "confound_correlations.svg"))
-    assert op.isfile(op.join(out_dir, "figures", "external_regressors_timeseries.svg"))
-    assert op.isfile(op.join(out_dir, "desc-censoring_timeseries.tsv"))
 
 
 def test_integration_reclassify_insufficient_args(skip_integration):
