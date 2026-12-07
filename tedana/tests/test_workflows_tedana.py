@@ -258,12 +258,13 @@ def test_tedana_workflow_censoring_verbose():
         assert np.all(data[..., [3, 4, 20]].std(axis=(0, 1, 2)) > 0)
 
 
-def test_tedana_workflow_gscontrol_censoring(tmp_path):
+def test_tedana_workflow_gscontrol_censoring():
     """Censored values do not affect GSR, MIR, or anything after them at retained volumes."""
+    test_dir = make_test_output_dir("tedana-gscontrol-censoring")
     censored = [3, 4, 20]
     sample_mask = np.ones(30, dtype=bool)
     sample_mask[censored] = False
-    files, mask_file = _write_synthetic_data(tmp_path)
+    files, mask_file = _write_synthetic_data(test_dir)
     out_dirs = {}
     for label in ("original", "spiked"):
         if label == "spiked":
@@ -273,7 +274,7 @@ def test_tedana_workflow_gscontrol_censoring(tmp_path):
                 data[..., censored] = data[..., censored][::-1] * 20 + 1e5
                 nb.Nifti1Image(data, img.affine, img.header).to_filename(echo_file)
 
-        out_dir = tmp_path / label
+        out_dir = test_dir / label
         tedana_workflow(
             files,
             TES,
@@ -286,7 +287,7 @@ def test_tedana_workflow_gscontrol_censoring(tmp_path):
             verbose=True,
         )
         out_dirs[label] = out_dir
-        reclassify_dir = tmp_path / f"{label}_reclassify"
+        reclassify_dir = test_dir / f"{label}_reclassify"
         ica_reclassify_workflow(
             str(out_dir / "desc-tedana_registry.json"),
             accept=[0, 1],

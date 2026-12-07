@@ -10,7 +10,7 @@ import pytest
 
 import tedana.gscontrol as gsc
 from tedana.io import OutputGenerator
-from tedana.tests.utils import get_test_data_path
+from tedana.tests.utils import get_test_data_path, make_test_output_dir
 
 data_dir = get_test_data_path()
 ref_img = os.path.join(data_dir, "mask.nii.gz")
@@ -269,12 +269,13 @@ def sample_mask():
     return sample_mask
 
 
-def test_gscontrol_raw_censoring_matches_retained_data(tmp_path, sample_mask):
+def test_gscontrol_raw_censoring_matches_retained_data(sample_mask):
     """Censored GSR matches GSR of the retained volumes, if there is no drift model."""
+    test_dir = make_test_output_dir("gsr-censoring-matches-retained-data")
     data_cat, data_optcom = _make_gsr_data()
-    censored = _run_gsr(tmp_path, data_cat, data_optcom, dtrank=1, sample_mask=sample_mask)
+    censored = _run_gsr(test_dir, data_cat, data_optcom, dtrank=1, sample_mask=sample_mask)
     retained = _run_gsr(
-        tmp_path,
+        test_dir,
         data_cat[..., sample_mask],
         data_optcom[:, sample_mask],
         dtrank=1,
@@ -282,15 +283,16 @@ def test_gscontrol_raw_censoring_matches_retained_data(tmp_path, sample_mask):
     _compare_retained(censored, retained, sample_mask)
 
 
-def test_gscontrol_raw_censoring_ignores_censored_values(tmp_path, sample_mask):
+def test_gscontrol_raw_censoring_ignores_censored_values(sample_mask):
     """Censored values only affect the GSR outputs at the censored volumes."""
+    test_dir = make_test_output_dir("gsr-censoring-ignores-censored-values")
     data_cat, data_optcom = _make_gsr_data()
-    original = _run_gsr(tmp_path, data_cat, data_optcom, sample_mask=sample_mask)
+    original = _run_gsr(test_dir, data_cat, data_optcom, sample_mask=sample_mask)
 
     spikes = np.random.default_rng(1).uniform(-5000, 5000, (*data_cat.shape[:2], len(CENSORED)))
     data_cat[..., ~sample_mask] += spikes
     data_optcom[:, ~sample_mask] += spikes.mean(axis=1)
-    spiked = _run_gsr(tmp_path, data_cat, data_optcom, sample_mask=sample_mask)
+    spiked = _run_gsr(test_dir, data_cat, data_optcom, sample_mask=sample_mask)
     _compare_retained(spiked, original, sample_mask)
     for name in ("confounds tsv", "removed gs combined img", "returned 0"):
         assert not np.allclose(
@@ -299,17 +301,18 @@ def test_gscontrol_raw_censoring_ignores_censored_values(tmp_path, sample_mask):
         )
 
 
-def test_gscontrol_raw_censoring_detrends_on_full_grid(tmp_path, sample_mask):
+def test_gscontrol_raw_censoring_detrends_on_full_grid(sample_mask):
     """Slow drifts over the full scan do not affect the global signal map."""
+    test_dir = make_test_output_dir("gsr-censoring-detrends-on-full-grid")
     data_cat, data_optcom = _make_gsr_data(n_echos=1)
-    flat = _run_gsr(tmp_path, data_cat, data_optcom, dtrank=3, sample_mask=sample_mask)
+    flat = _run_gsr(test_dir, data_cat, data_optcom, dtrank=3, sample_mask=sample_mask)
 
     # A quadratic drift across the gaps is not quadratic in the retained volumes' order
     time = np.linspace(-1, 1, N_VOLS)
     slopes = np.random.default_rng(1).uniform(-50, 50, (2, data_optcom.shape[0], 1))
     drift = slopes[0] * time + slopes[1] * time**2
     drifting = _run_gsr(
-        tmp_path,
+        test_dir,
         data_cat + drift[:, np.newaxis, :],
         data_optcom + drift,
         dtrank=3,
@@ -318,10 +321,11 @@ def test_gscontrol_raw_censoring_detrends_on_full_grid(tmp_path, sample_mask):
     np.testing.assert_allclose(drifting["gs img"], flat["gs img"], atol=1e-8)
 
 
-def test_gscontrol_raw_censoring_removes_signal_at_censored_volumes(tmp_path, sample_mask):
+def test_gscontrol_raw_censoring_removes_signal_at_censored_volumes(sample_mask):
     """The global signal is also removed from the censored volumes."""
+    test_dir = make_test_output_dir("gsr-censoring-removes-signal-at-censored-volumes")
     data_cat, data_optcom = _make_gsr_data()
-    outputs = _run_gsr(tmp_path, data_cat, data_optcom, dtrank=1, sample_mask=sample_mask)
+    outputs = _run_gsr(test_dir, data_cat, data_optcom, dtrank=1, sample_mask=sample_mask)
     for before, after in (
         (data_optcom, outputs["removed gs combined img"]),
         (data_cat, outputs["returned 0"]),
@@ -329,24 +333,26 @@ def test_gscontrol_raw_censoring_removes_signal_at_censored_volumes(tmp_path, sa
         assert after[..., ~sample_mask].std() < 0.5 * before[..., ~sample_mask].std()
 
 
-def test_gscontrol_raw_censoring_errors(tmp_path, sample_mask):
+def test_gscontrol_raw_censoring_errors(sample_mask):
     """GSR needs enough retained volumes and a mask that matches the data."""
+    test_dir = make_test_output_dir("gsr-censoring-errors")
     data_cat, data_optcom = _make_gsr_data()
     with pytest.raises(ValueError, match="The sample mask has shape"):
-        _run_gsr(tmp_path, data_cat, data_optcom, sample_mask=sample_mask[:-1])
+        _run_gsr(test_dir, data_cat, data_optcom, sample_mask=sample_mask[:-1])
 
     few_retained = np.zeros(N_VOLS, dtype=bool)
     few_retained[:4] = True
     with pytest.raises(ValueError, match="requires more than 4 retained volumes"):
-        _run_gsr(tmp_path, data_cat, data_optcom, dtrank=3, sample_mask=few_retained)
+        _run_gsr(test_dir, data_cat, data_optcom, dtrank=3, sample_mask=few_retained)
 
 
-def test_minimum_image_regression_censoring_matches_retained_data(tmp_path, sample_mask):
+def test_minimum_image_regression_censoring_matches_retained_data(sample_mask):
     """Censored MIR matches MIR of the retained volumes."""
+    test_dir = make_test_output_dir("mir-censoring-matches-retained-data")
     data_optcom, mixing, component_table = _make_mir_data()
-    censored = _run_mir(tmp_path, data_optcom, mixing, component_table, sample_mask=sample_mask)
+    censored = _run_mir(test_dir, data_optcom, mixing, component_table, sample_mask=sample_mask)
     retained = _run_mir(
-        tmp_path,
+        test_dir,
         data_optcom[:, sample_mask],
         mixing[sample_mask],
         component_table,
@@ -354,15 +360,16 @@ def test_minimum_image_regression_censoring_matches_retained_data(tmp_path, samp
     _compare_retained(censored, retained, sample_mask)
 
 
-def test_minimum_image_regression_censoring_ignores_censored_values(tmp_path, sample_mask):
+def test_minimum_image_regression_censoring_ignores_censored_values(sample_mask):
     """Censored values only affect the MIR outputs at the censored volumes."""
+    test_dir = make_test_output_dir("mir-censoring-ignores-censored-values")
     data_optcom, mixing, component_table = _make_mir_data()
-    original = _run_mir(tmp_path, data_optcom, mixing, component_table, sample_mask=sample_mask)
+    original = _run_mir(test_dir, data_optcom, mixing, component_table, sample_mask=sample_mask)
 
     rng = np.random.default_rng(1)
     data_optcom[:, ~sample_mask] += rng.uniform(-5000, 5000, (data_optcom.shape[0], len(CENSORED)))
     mixing[~sample_mask] += rng.uniform(-50, 50, (len(CENSORED), mixing.shape[1]))
-    spiked = _run_mir(tmp_path, data_optcom, mixing, component_table, sample_mask=sample_mask)
+    spiked = _run_mir(test_dir, data_optcom, mixing, component_table, sample_mask=sample_mask)
     _compare_retained(spiked, original, sample_mask)
     for name in ("confounds tsv", "mir denoised img", "ICA MIR mixing tsv"):
         assert not np.allclose(
@@ -372,12 +379,13 @@ def test_minimum_image_regression_censoring_ignores_censored_values(tmp_path, sa
 
 
 @pytest.mark.parametrize("method", ["gsr", "mir"])
-def test_gscontrol_all_retained(tmp_path, method):
+def test_gscontrol_all_retained(method):
     """A mask that retains every volume gives the same results as no mask."""
+    test_dir = make_test_output_dir(f"gscontrol-all-retained-{method}")
     data = _make_gsr_data() if method == "gsr" else _make_mir_data()
     run = _run_gsr if method == "gsr" else _run_mir
-    masked = run(tmp_path, *data, sample_mask=np.ones(N_VOLS, dtype=bool))
-    unmasked = run(tmp_path, *data)
+    masked = run(test_dir, *data, sample_mask=np.ones(N_VOLS, dtype=bool))
+    unmasked = run(test_dir, *data)
     assert set(masked) == set(unmasked)
     for name, values in unmasked.items():
         np.testing.assert_allclose(masked[name], values, err_msg=name)
