@@ -68,7 +68,8 @@ def generate_metrics(
         The label for this metric generation type
     tr : float, optional
         Repetition time of the fMRI data in seconds.  Required when ``metrics``
-        includes ``"HFC"``.  Default is None.
+        includes ``"HFC"`` or when ``"detrend"`` is True for any model in
+        ``external_regressor_config``.  Default is None.
     external_regressors : None or :obj:`pandas.DataFrame`, optional
         External regressors (e.g., motion parameters, physiological noise)
         to correlate with ICA components.
@@ -446,6 +447,7 @@ def generate_metrics(
             external_regressor_config,
             mixing,
             seed=seed,
+            tr=tr,
         )
     # Write verbose metrics if needed
     if io_generator.verbose:
