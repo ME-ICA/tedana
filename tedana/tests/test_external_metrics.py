@@ -160,7 +160,7 @@ def sample_comptable(n_components):
     return pd.DataFrame(data={"Component": row_vals})
 
 
-def sample_detrend_regressors(n_vols, dtrank=None):
+def sample_detrend_regressors(n_vols, dtrank):
     """
     Creates Legendre polynomial detrending regressors.
 
@@ -168,9 +168,8 @@ def sample_detrend_regressors(n_vols, dtrank=None):
     ----------
     n_vols: :obj:`int`
         The number of volumes or time points for the regressors
-    dtrank : :obj:`int` or None
+    dtrank : :obj:`int`
         The rank (number) of detrending regressors to create
-        Automatically calculate if None (default)
 
     Returns
     -------
@@ -528,10 +527,14 @@ def test_fit_regressors(caplog):
     mixing = sample_mixing_matrix()
 
     # Running with external_regressor_config["detrend"] is True,
-    #  which results in 1 detrending regressor
+    #  which results in 3 detrending regressors for a 150 s run (75 volumes with a 2 s TR)
     component_table = sample_comptable(mixing.shape[1])
     component_table = external.fit_regressors(
-        component_table, external_regressors, external_regressor_config_expanded, mixing
+        component_table,
+        external_regressors,
+        external_regressor_config_expanded,
+        mixing,
+        tr=2.0,
     )
 
     # Contents will be valided in fit_mixing_to_regressors so just checking column labels here
@@ -553,19 +556,23 @@ def test_fit_regressors(caplog):
 
     assert (
         "External regressors fit for nuisance includes detrending "
-        "with 1 Legendre Polynomial regressors" in caplog.text
+        "with 3 Legendre Polynomial regressors" in caplog.text
     )
 
     caplog.clear()
-    # Running with external_regressor_config["detrend"]=3, which results in 3 detrending regressors
-    external_regressor_config[1]["detrend"] = 3
+    # Running with external_regressor_config["detrend"]=4, which results in 4 detrending regressors
+    external_regressor_config[1]["detrend"] = 4
     component_table = sample_comptable(mixing.shape[1])
     component_table = external.fit_regressors(
-        component_table, external_regressors, external_regressor_config_expanded, mixing
+        component_table,
+        external_regressors,
+        external_regressor_config_expanded,
+        mixing,
+        tr=2.0,
     )
     assert (
         "External regressors fit for task includes detrending "
-        "with 3 Legendre Polynomial regressors" in caplog.text
+        "with 4 Legendre Polynomial regressors" in caplog.text
     )
 
     caplog.clear()
@@ -574,7 +581,11 @@ def test_fit_regressors(caplog):
     external_regressor_config[0]["detrend"] = 0
     component_table = sample_comptable(mixing.shape[1])
     component_table = external.fit_regressors(
-        component_table, external_regressors, external_regressor_config_expanded, mixing
+        component_table,
+        external_regressors,
+        external_regressor_config_expanded,
+        mixing,
+        tr=2.0,
     )
     assert (
         "External regressor for nuisance fitted without detrending fMRI time series. "
@@ -618,6 +629,63 @@ def test_fit_regressors(caplog):
     assert np.all(component_table_rp["max_rp_corr motion model"] <= 1)
 
 
+@pytest.mark.parametrize(
+    ("n_vols", "tr", "expected"),
+    [
+        (750, 0.8, 6),
+        (400, 1.5, 6),
+        (300, 2.0, 6),
+        (200, 3.0, 6),
+        (200, 2.0, 4),
+    ],
+)
+def test_fit_regressors_detrend_from_duration(caplog, n_vols, tr, expected):
+    """Ensure that "detrend": true depends on the run's duration and not its TR."""
+    caplog.set_level(logging.INFO)
+    rng = np.random.default_rng(0)
+    external.fit_regressors(
+        sample_comptable(3),
+        pd.DataFrame({"reg": rng.standard_normal(n_vols)}),
+        _detrend_config(True),
+        rng.standard_normal((n_vols, 3)),
+        tr=tr,
+    )
+    assert f"with {expected} Legendre Polynomial regressors" in caplog.text
+
+
+def test_fit_regressors_detrend_requires_tr():
+    """Ensure that the TR is only required when "detrend" is true."""
+    rng = np.random.default_rng(0)
+    regressors = pd.DataFrame({"reg": rng.standard_normal(100)})
+    mixing = rng.standard_normal((100, 3))
+
+    with pytest.raises(ValueError, match="The TR must be provided"):
+        external.fit_regressors(sample_comptable(3), regressors, _detrend_config(True), mixing)
+
+    for detrend in (False, 3):
+        component_table = external.fit_regressors(
+            sample_comptable(3),
+            regressors,
+            _detrend_config(detrend),
+            mixing,
+        )
+        assert "Fstat drift model" in component_table.columns
+
+
+def _detrend_config(detrend):
+    """Return a single-regressor F-test configuration with the requested detrending."""
+    return [
+        {
+            "regress_ID": "drift",
+            "info": "detrending test",
+            "report": "detrending test",
+            "detrend": detrend,
+            "statistic": "F",
+            "regressors": ["reg"],
+        }
+    ]
+
+
 # fit_mixing_to_regressors
 # --------------
 
@@ -638,10 +706,9 @@ def test_fit_mixing_to_regressors(caplog):
     )
     mixing = sample_mixing_matrix()
 
-    detrend_regressors = sample_detrend_regressors(n_vols, dtrank=None)
+    # Running with 1 detrending regressor (i.e., only removing the mean)
+    detrend_regressors = sample_detrend_regressors(n_vols, dtrank=1)
 
-    # Running with external_regressor_config["detrend"] is True,
-    #  which results in 1 detrending regressor
     component_table = sample_comptable(mixing.shape[1])
 
     for config_idx in range(2):
@@ -888,7 +955,7 @@ class TestFitMaxRpCorrToRegressors:
             "detrend": False,
             "statistic": "max_rp_corr",
         }
-        legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=None)
+        legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=1)
         detrend_regressors = pd.DataFrame(
             legendre_arr, columns=[f"baseline {i}" for i in range(legendre_arr.shape[1])]
         )
@@ -1056,6 +1123,7 @@ def test_fit_regressors_all_retained_matches_uncensored():
         external_regressors,
         config,
         mixing,
+        tr=2.0,
     )
     result = external.fit_regressors(
         sample_comptable(mixing.shape[1]),
@@ -1063,6 +1131,7 @@ def test_fit_regressors_all_retained_matches_uncensored():
         config,
         mixing,
         sample_mask=np.ones(len(external_regressors), dtype=bool),
+        tr=2.0,
     )
     pd.testing.assert_frame_equal(result, expected)
 
@@ -1080,12 +1149,14 @@ def test_fit_regressors_censored_f_stats():
         config,
         mixing[sample_mask],
         sample_mask=sample_mask,
+        tr=2.0,
     )
 
-    # Reference: fit each model to the retained rows, with the full-grid basis subset
+    # Reference: fit each model to the retained rows, with the full-grid basis subset.
+    # The number of polynomials comes from the full scan's duration.
     expected = sample_comptable(mixing.shape[1])
     for model_config in config:
-        detrend = sample_detrend_regressors(n_vols, dtrank=None)
+        detrend = sample_detrend_regressors(n_vols, dtrank=utils.get_legendre_dtrank(n_vols, 2.0))
         expected = external.fit_mixing_to_regressors(
             expected,
             external_regressors.iloc[retained].reset_index(drop=True),
@@ -1105,6 +1176,7 @@ def test_fit_regressors_censored_f_stats():
         config,
         mixing[sample_mask],
         sample_mask=sample_mask,
+        tr=2.0,
     )
     pd.testing.assert_frame_equal(result_spiked, result)
 
@@ -1209,6 +1281,7 @@ class TestMaxRpCorrCensoring:
             config,
             mixing[sample_mask],
             sample_mask=sample_mask,
+            tr=2.0,
         )
         scores = result["max_rp_corr motion model"].to_numpy()
         assert np.all(np.isfinite(scores))

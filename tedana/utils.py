@@ -4,7 +4,6 @@ import logging
 import os.path as op
 import platform
 import sys
-from typing import Union
 
 import numpy as np
 import numpy.typing as npt
@@ -705,9 +704,47 @@ def threshold_map(img, min_cluster_size, threshold=None, binarize=True, sided="b
     return clust_thresholded
 
 
-def create_legendre_polynomial_basis_set(
-    n_vols: int, dtrank: Union[int, None] = None
-) -> npt.NDArray:
+def get_legendre_dtrank(n_vols: int, tr: float) -> int:
+    """Choose the number of Legendre polynomials for detrending from the scan duration.
+
+    Parameters
+    ----------
+    n_vols : :obj:`int`
+        The number of time points in the fMRI time series
+    tr : :obj:`float`
+        Repetition time, in seconds.
+
+    Returns
+    -------
+    dtrank : :obj:`int`
+        Number of Legendre polynomials, including the constant.
+
+    Notes
+    -----
+    This follows AFNI's rule, in which the highest polynomial order is
+    ``1 + floor(duration / 150)``, where duration is the length of the scan in seconds.
+    The number of polynomials is one more than the highest order, because the constant
+    is order 0.
+    """
+    if tr is None:
+        raise ValueError(
+            "The TR must be provided to choose the number of Legendre polynomials "
+            "from the scan duration."
+        )
+
+    # Round because TRs are stored in headers with limited precision
+    duration = round(float(n_vols * tr), 3)
+    dtrank = 2 + int(duration // 150)
+    if dtrank >= n_vols:
+        raise ValueError(
+            f"Detrending a {duration}-second scan requires {dtrank} polynomials, but there "
+            f"are only {n_vols} volumes. Check that the TR ({tr}) is in seconds."
+        )
+
+    return dtrank
+
+
+def create_legendre_polynomial_basis_set(n_vols: int, dtrank: int) -> npt.NDArray:
     """
     Create Legendre polynomial basis set for detrending time series.
 
@@ -715,15 +752,15 @@ def create_legendre_polynomial_basis_set(
     ----------
     n_vols : :obj:`int`
         The number of time points in the fMRI time series
-    dtrank : :obj:`int`, optional
-        Specifies degree of Legendre polynomial basis function for estimating
-        spatial global signal. Default: None
-        If None, then this is set to 1+floor(n_vols/150)
+    dtrank : :obj:`int`
+        Number of Legendre polynomials, including the constant,
+        so the highest polynomial order is ``dtrank - 1``.
+        Use :func:`get_legendre_dtrank` to choose this from the scan duration.
 
     Returns
     -------
     legendre_arr : (T X R) :obj:`np.ndarray`
-        A time by rank matrix of the first dtrank order Legendre polynomials.
+        A time by rank matrix of the first dtrank Legendre polynomials.
         These include:
         Order 0: y = 1
         Order 1: y = x
@@ -732,9 +769,6 @@ def create_legendre_polynomial_basis_set(
         Order 4: y = 0.125*(35*x^4 - 30*x^2 + 3)
         Order 5: y = 0.125*(63*x^5 - 70*x^3 + 15x)
     """
-    if dtrank is None:
-        dtrank = int(1 + np.floor(n_vols / 150))
-
     bounds = np.linspace(-1, 1, n_vols)
     legendre_arr = np.column_stack([lpmv(0, vv, bounds) for vv in range(dtrank)])
 

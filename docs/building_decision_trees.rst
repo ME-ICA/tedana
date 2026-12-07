@@ -304,11 +304,14 @@ Each dictionary in ``external_regressor_config`` must include the following sub-
 - "detrend"
     "true" or "false" to specify whether to include detrending regressors
     when fitting the external regressors to the ICA component time series.
-    If "true", it will specify the number of detrending time regressors to
-    include based on the length of the time series.
+    If "true", the detrending regressors are Legendre polynomials up to order
+    ``1 + floor(duration / 150)``, where duration is the length of the run in seconds.
+    This is the same rule that AFNI uses.
+    For example, a 10-minute run will have 6 detrending regressors
+    (orders 0 through 5), regardless of the TR.
     If "false", it will just include an intercept regressor to remove the mean.
-    This can also be a integer that defines the number of regressors to include.
-    Can also be an integer specifying the number of detrending regressors.
+    This can also be an integer that defines the number of detrending regressors
+    to include, counting the intercept.
 
 - "statistic"
     The statistical test to use for fitting the external regressors to the
