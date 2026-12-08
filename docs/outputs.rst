@@ -19,12 +19,48 @@ Output filename descriptions
 
 The output include files for the optimally combined and denoised
 data and many additional files to help understand the results and fascilitate
-future processing. ``tedana`` allows for multiple file naming conventions. The key labels
-and naming options for each convention that can be set using the ``--convention`` option
-are in `outputs.json`_. The output of ``tedana`` also includes a file called
+future processing. ``tedana`` allows for multiple file naming conventions,
+which can be set with the ``--convention`` option:
+
+- ``bids`` (the default): The latest BIDS-style file names.
+  This is the same as ``bidsv1.11.2``.
+- ``bidsv1.11.2``: File names that follow the BIDS v1.11.2 file naming rules,
+  and ``dataset_description.json`` reports ``"BIDSVersion": "1.11.2"``.
+  Compared to ``bidsv1.5.0``, the ``desc`` entity is always the last entity in the name,
+  outputs of the ICA have a ``model-tedana`` entity and outputs of the PCA have a
+  ``model-tedana+PCA`` entity (so their ``desc`` labels drop the ``PCA`` or ``ICA`` prefix,
+  e.g., ``desc-ICAAccepted`` becomes ``desc-accepted``),
+  time series derived from the optimally combined data join their ``desc`` labels with ``+``
+  (e.g., ``desc-optcomAccepted`` becomes ``desc-optcom+accepted``),
+  component figures use an ``item`` entity for the component number,
+  component maps are ``param-components_..._boldmap.nii.gz``,
+  mixing matrices are ``param-mixing_..._timeseries.tsv``, other statistical maps use the
+  ``boldmap`` suffix instead of ``statmap``,
+  ``dataset_description.json`` has no prefix, the HTML report is ``report.html``,
+  the boilerplate is ``boilerplate.txt``, the decision tree is ``model-tedana_tree.json``,
+  the status table is ``model-tedana_statustable.tsv``,
+  the figures have BIDS-style names, and the Rica launcher is in a ``scripts`` folder.
+- ``bidsv1.5.0``: The ``bids`` convention until tedana 27.0.0.
+  Use this to keep the file names from earlier versions of tedana.
+- ``orig``: The original, non-BIDS file names.
+
+BIDS v1.11.2 does not define every kind of file that ``tedana`` writes.
+In the ``bidsv1.11.2`` convention, the names are key-value entities in a fixed order
+(``echo``, ``model``, ``param``, ``item``, ``stat``, then ``desc``), followed by a suffix.
+However, the ``model``, ``param``, ``item``, and ``stat`` entities and several suffixes
+(e.g., ``boldmap``, ``metrics``, ``tree``, and ``statustable``) are not in BIDS v1.11.2.
+Some come from open BIDS Extension Proposals, and others are specific to ``tedana``.
+The ``figures`` and ``scripts`` folders and the report files are not part of BIDS either.
+BIDS allows such additional files, but BIDS validators and other tools may warn about them.
+
+The key labels and file names for each convention are in `outputs.json`_.
+The output of ``tedana`` also includes a file called
 ``registry.json`` or ``desc-tedana_registry.json`` that includes the keys and the matching
-file names for the output. The table below lists both these keys and the default
-"BIDS Derivatives" file names.
+file names for the output. The tables below list both these keys and the default
+(``bids``) file names.
+Except for ``dataset_description.json`` and the Rica launcher,
+the ``--prefix`` is prepended to each file name (e.g., ``sub-01_report.html``),
+and is left out of the tables.
 
 .. _outputs.json: https://github.com/ME-ICA/tedana/blob/main/tedana/resources/config/outputs.json
 
@@ -33,190 +69,236 @@ file names for the output. The table below lists both these keys and the default
 Standard filename outputs
 -------------------------
 
-===========================================================================  =====================================================
-Key: Filename                                                                Content
-===========================================================================  =====================================================
-"registry json": desc-tedana_registry.json                                   Mapping of file name keys to filename locations
-"data description json": dataset_description.json                            Top-level metadata for the workflow.
-tedana_report.html                                                           The interactive HTML report.
-"combined img": desc-optcom_bold.nii.gz                                      Optimally combined time series.
-"denoised ts img": desc-denoised_bold.nii.gz                                 Denoised optimally combined time series. Recommended
-                                                                             dataset for analysis.
-"adaptive mask img": desc-adaptiveGoodSignal_mask.nii.gz                     Integer-valued mask used in the workflow, where
-                                                                             each voxel's value corresponds to the number of good
-                                                                             echoes to be used for T2\*/S0 estimation. Will be
-                                                                             calculated whether original mask estimated within
-                                                                             tedana or user-provided. All voxels with 1 good
-                                                                             echo will be included in outputted time series
-                                                                             but only voxels with at least 3 good echoes will be
-                                                                             used in ICA and metric calculations
-"t2star img": T2starmap.nii.gz                                               Full estimated T2* 3D map.
-                                                                             Values are in seconds. If a voxel has at least 1 good
-                                                                             echo then the first two echoes will be used to estimate
-                                                                             a value (an impresise weighting for optimal combination
-                                                                             is better than fully excluding a voxel)
-"s0 img": S0map.nii.gz                                                       Full S0 3D map. If a voxel has at least 1 good
-                                                                             echo then the first two echoes will be used to estimate
-                                                                             a value
-"decay metrics json": desc-decay_metrics.json                                Precomputed decay-fit QC summary read by the report's
-                                                                             QC summary card: mean/median T2*, S0, and fit RMSE;
-                                                                             base-mask and fit-mask voxel counts; a good-echo voxel
-                                                                             histogram; and, when curve-fitting is used, first-pass
-                                                                             and post-interpolation fit-failure counts. Only written
-                                                                             when fitmode is "all".
-"censoring tsv": desc-censoring_timeseries.tsv                               Per-volume censoring table, with one row per volume
-                                                                             after dummy scan removal. Columns are
-                                                                             ``volume_index`` (0-based, after dummy scans),
-                                                                             ``original_volume_index`` (0-based, input data),
-                                                                             ``time`` (seconds), and ``sample_mask`` (1 = retained,
-                                                                             0 = censored). Only written when ``--exclude``
-                                                                             censors at least one volume. Censored volumes stay in
-                                                                             the output time series, but must still be excluded
-                                                                             from downstream analyses. See :ref:`censoring volumes`.
-"censoring json": desc-censoring_timeseries.json                             Column descriptions and a censoring summary (number
-                                                                             and fraction of censored volumes, longest run of
-                                                                             censored volumes) for the censoring table. For tedana,
-                                                                             also how the ICA mixing matrix was filled in at
-                                                                             censored volumes, with conditioning diagnostics.
-"PCA mixing tsv": desc-PCA_mixing.tsv                                        Mixing matrix (component time series) from PCA
-                                                                             decomposition in a tab-delimited file. Each column is
-                                                                             a different component, and the column name is the
-                                                                             component number. With censoring, censored volumes
-                                                                             are ``n/a``.
-"PCA decomposition json": desc-PCA_decomposition.json                        Metadata for the PCA decomposition.
-"z-scored PCA components img": desc-PCA_stat-z_components.nii.gz             Component weight maps from PCA decomposition.
-                                                                             Each map corresponds to the same component index in
-                                                                             the mixing matrix and component table.
-                                                                             Maps are in z-statistics.
-"PCA metrics tsv": desc-PCA_metrics.tsv                                      TEDPCA component table. A BIDS Derivatives-compatible
-                                                                             TSV file with summary metrics and inclusion/exclusion
-                                                                             information for each component from the PCA
-                                                                             decomposition.
-"PCA metrics json": desc-PCA_metrics.json                                    Metadata about the metrics in ``desc-PCA_metrics.tsv``.
-"PCA cross component metrics json": desc-PCACrossComponent_metrics.json      Measures calculated across PCA compononents including
-                                                                             values for the full cost function curves for all
-                                                                             AIC, KIC, and MDL cost functions and the number of
-                                                                             components and variance explained for multiple options
-                                                                             Figures for the cost functions and variance explained
-                                                                             are also in
-                                                                             ``./figures//pca_[criteria|variance_explained.svg]``
-"ICA mixing tsv": desc-ICA_mixing.tsv                                        Mixing matrix (component time series) from ICA
-                                                                             decomposition in a tab-delimited file. Each column is
-                                                                             a different component, and the column name is the
-                                                                             component number. With censoring, censored volumes
-                                                                             hold projected estimates, not fitted ICA values.
-"ICA components img": desc-ICA_components.nii.gz                             Full ICA coefficient feature set.
-"z-scored ICA components img": desc-ICA_stat-z_components.nii.gz             Z-statistic component weight maps from ICA
-                                                                             decomposition.
-                                                                             Values are z-transformed standardized regression
-                                                                             coefficients. Each map corresponds to the same
-                                                                             component index in the mixing matrix and component table.
-"ICA decomposition json": desc-ICA_decomposition.json                        Metadata for the ICA decomposition.
-"ICA metrics tsv": desc-tedana_metrics.tsv                                   TEDICA component table. A BIDS Derivatives-compatible
-                                                                             TSV file with summary metrics and inclusion/exclusion
-                                                                             information for each component from the ICA
-                                                                             decomposition.
-"ICA metrics json": desc-tedana_metrics.json                                 Metadata about the metrics in
-                                                                             ``desc-tedana_metrics.tsv``.
-"ICA cross component metrics json": desc-ICACrossComponent_metrics.json      Metric names and values that are each a single number
-                                                                             calculated across components. For example, kappa and
-                                                                             rho elbows.
-                                                                             Also includes aggregate variance measures used by the
-                                                                             QC summary card: accepted_variance and rejected_variance
-                                                                             (relative to the variance modeled by the ICA
-                                                                             decomposition), unmodeled_variance (relative to the
-                                                                             raw optimally-combined data), and retained_variance.
-"ICA decision tree json": desc-ICA_decision_tree                             A copy of the inputted decision tree specification with
-                                                                             an added "output" field for each node. The output field
-                                                                             contains information about what happened during
-                                                                             execution.
-"ICA status table tsv": desc-ICA_status_table.tsv                            A table where each column lists the classification
-                                                                             status of each component after each node was run.
-                                                                             Columns are only added for runs where component
-                                                                             statuses can change.
-"PCA varexp img": desc-PCA_stat-varexp_statmap.nii.gz                        Percent of each voxel's variance in the optimally
-                                                                             combined data explained by the PCA components
-                                                                             retained for ICA. Not written when a mixing matrix
-                                                                             is provided.
-"ICA varexp img": desc-ICA_stat-varexp_statmap.nii.gz                        Percent of each voxel's variance in the optimally
-                                                                             combined data explained by all ICA components.
-"ICA accepted varexp img": desc-ICAAccepted_stat-varexp_statmap.nii.gz       Variance of the accepted components' contribution to
-                                                                             each voxel, as a percent of the voxel's total
-                                                                             variance. Betas come from the full ICA model.
-"ICA rejected varexp img": desc-ICARejected_stat-varexp_statmap.nii.gz       Variance of the rejected components' contribution to
-                                                                             each voxel, as a percent of the voxel's total
-                                                                             variance. Betas come from the full ICA model.
-                                                                             Because components are not orthogonal, the accepted,
-                                                                             rejected, and unmodeled maps need not sum to 100.
-"ICA unmodeled varexp img": desc-ICAUnmodeled_stat-varexp_statmap.nii.gz     Percent of each voxel's variance not explained by the
-                                                                             ICA components (100 minus the ICA varexp map).
-"ICA accepted components img": desc-ICAAccepted_components.nii.gz            High-kappa ICA coefficient feature set
-"z-scored ICA accepted components img": desc-ICAAcceptedZ_components.nii.gz  Z-normalized spatial component maps
-report.txt                                                                   A summary report for the workflow with relevant
-                                                                             citations.
-"low kappa ts img": desc-optcomRejected_bold.nii.gz                          Combined time series from rejected components.
-"high kappa ts img": desc-optcomAccepted_bold.nii.gz                         High-kappa time series. This dataset does not
-                                                                             include thermal noise or low variance components.
-                                                                             Not the recommended dataset for analysis.
-"confounds tsv": desc-confounds_timeseries.tsv                               Summary time series measures, including RMSE measures
-                                                                             of T2*/S0 model fit. With censoring, also one
-                                                                             ``censored_volume_XX`` column per censored volume,
-                                                                             which is 1 at that volume and 0 elsewhere.
-references.bib                                                               The BibTeX entries for references cited in
-                                                                             report.txt.
+===========================================================================================================  =====================================================
+Key: Filename                                                                                                Content
+===========================================================================================================  =====================================================
+"registry json": desc-tedana_registry.json                                                                   Mapping of file name keys to filename locations
+"data description json": dataset_description.json                                                            Top-level metadata for the workflow.
+"report html": report.html                                                                                   The interactive HTML report.
+"combined img": desc-optcom_bold.nii.gz                                                                      Optimally combined time series.
+"denoised ts img": desc-denoised_bold.nii.gz                                                                 Denoised optimally combined time series. Recommended
+                                                                                                             dataset for analysis.
+"adaptive mask img": desc-adaptiveGoodSignal_mask.nii.gz                                                     Integer-valued mask used in the workflow, where
+                                                                                                             each voxel's value corresponds to the number of good
+                                                                                                             echoes to be used for T2\*/S0 estimation. Will be
+                                                                                                             calculated whether original mask estimated within
+                                                                                                             tedana or user-provided. All voxels with 1 good
+                                                                                                             echo will be included in outputted time series
+                                                                                                             but only voxels with at least 3 good echoes will be
+                                                                                                             used in ICA and metric calculations
+"t2star img": T2starmap.nii.gz                                                                               Full estimated T2* 3D map.
+                                                                                                             Values are in seconds. If a voxel has at least 1 good
+                                                                                                             echo then the first two echoes will be used to estimate
+                                                                                                             a value (an impresise weighting for optimal combination
+                                                                                                             is better than fully excluding a voxel)
+"s0 img": S0map.nii.gz                                                                                       Full S0 3D map. If a voxel has at least 1 good
+                                                                                                             echo then the first two echoes will be used to estimate
+                                                                                                             a value
+"decay metrics json": desc-decay_metrics.json                                                                Precomputed decay-fit QC summary read by the report's
+                                                                                                             QC summary card: mean/median T2*, S0, and fit RMSE;
+                                                                                                             base-mask and fit-mask voxel counts; a good-echo voxel
+                                                                                                             histogram; and, when curve-fitting is used, first-pass
+                                                                                                             and post-interpolation fit-failure counts. Only written
+                                                                                                             when fitmode is "all".
+"censoring tsv": desc-censoring_timeseries.tsv                                                               Per-volume censoring table, with one row per volume
+                                                                                                             after dummy scan removal. Columns are
+                                                                                                             ``volume_index`` (0-based, after dummy scans),
+                                                                                                             ``original_volume_index`` (0-based, input data),
+                                                                                                             ``time`` (seconds), and ``sample_mask`` (1 = retained,
+                                                                                                             0 = censored). Only written when ``--exclude``
+                                                                                                             censors at least one volume. Censored volumes stay in
+                                                                                                             the output time series, but must still be excluded
+                                                                                                             from downstream analyses. See :ref:`censoring volumes`.
+"censoring json": desc-censoring_timeseries.json                                                             Column descriptions and a censoring summary (number
+                                                                                                             and fraction of censored volumes, longest run of
+                                                                                                             censored volumes) for the censoring table. For tedana,
+                                                                                                             also how the ICA mixing matrix was filled in at
+                                                                                                             censored volumes, with conditioning diagnostics.
+"PCA mixing tsv": model-tedana+PCA_param-mixing_timeseries.tsv                                               Mixing matrix (component time series) from PCA
+                                                                                                             decomposition in a tab-delimited file. Each column is
+                                                                                                             a different component, and the column name is the
+                                                                                                             component number. With censoring, censored volumes
+                                                                                                             are ``n/a``.
+"PCA decomposition json": model-tedana+PCA_decomposition.json                                                Metadata for the PCA decomposition.
+"z-scored PCA components img": model-tedana+PCA_param-components_stat-z_boldmap.nii.gz                       Component weight maps from PCA decomposition.
+                                                                                                             Each map corresponds to the same component index in
+                                                                                                             the mixing matrix and component table.
+                                                                                                             Maps are in z-statistics.
+"PCA metrics tsv": model-tedana+PCA_metrics.tsv                                                              TEDPCA component table. A BIDS Derivatives-compatible
+                                                                                                             TSV file with summary metrics and inclusion/exclusion
+                                                                                                             information for each component from the PCA
+                                                                                                             decomposition.
+"PCA metrics json": model-tedana+PCA_metrics.json                                                            Metadata about the metrics in ``model-tedana+PCA_metrics.tsv``.
+"PCA cross component metrics json": model-tedana+PCA_desc-crossComponent_metrics.json                        Measures calculated across PCA compononents including
+                                                                                                             values for the full cost function curves for all
+                                                                                                             AIC, KIC, and MDL cost functions and the number of
+                                                                                                             components and variance explained for multiple options
+                                                                                                             Figures for the cost functions and variance explained
+                                                                                                             are also in
+                                                                                                             ``figures/model-tedana+PCA_desc-criteria_metrics.svg`` and
+                                                                                                             ``figures/model-tedana+PCA_desc-varexp_metrics.svg``.
+"ICA mixing tsv": model-tedana_param-mixing_timeseries.tsv                                                   Mixing matrix (component time series) from ICA
+                                                                                                             decomposition in a tab-delimited file. Each column is
+                                                                                                             a different component, and the column name is the
+                                                                                                             component number. With censoring, censored volumes
+                                                                                                             hold projected estimates, not fitted ICA values.
+"ICA components img": model-tedana_param-components_boldmap.nii.gz                                           Full ICA coefficient feature set.
+"z-scored ICA components img": model-tedana_param-components_stat-z_boldmap.nii.gz                           Z-statistic component weight maps from ICA
+                                                                                                             decomposition.
+                                                                                                             Values are z-transformed standardized regression
+                                                                                                             coefficients. Each map corresponds to the same
+                                                                                                             component index in the mixing matrix and component table.
+"ICA decomposition json": model-tedana_decomposition.json                                                    Metadata for the ICA decomposition.
+"ICA metrics tsv": model-tedana_metrics.tsv                                                                  TEDICA component table. A BIDS Derivatives-compatible
+                                                                                                             TSV file with summary metrics and inclusion/exclusion
+                                                                                                             information for each component from the ICA
+                                                                                                             decomposition.
+"ICA metrics json": model-tedana_metrics.json                                                                Metadata about the metrics in
+                                                                                                             ``model-tedana_metrics.tsv``.
+"ICA cross component metrics json": model-tedana_desc-crossComponent_metrics.json                            Metric names and values that are each a single number
+                                                                                                             calculated across components. For example, kappa and
+                                                                                                             rho elbows.
+                                                                                                             Also includes aggregate variance measures used by the
+                                                                                                             QC summary card: accepted_variance and rejected_variance
+                                                                                                             (relative to the variance modeled by the ICA
+                                                                                                             decomposition), unmodeled_variance (relative to the
+                                                                                                             raw optimally-combined data), and retained_variance.
+"ICA decision tree json": model-tedana_tree.json                                                             A copy of the inputted decision tree specification with
+                                                                                                             an added "output" field for each node. The output field
+                                                                                                             contains information about what happened during
+                                                                                                             execution.
+"ICA status table tsv": model-tedana_statustable.tsv                                                         A table where each column lists the classification
+                                                                                                             status of each component after each node was run.
+                                                                                                             Columns are only added for runs where component
+                                                                                                             statuses can change.
+"PCA varexp img": model-tedana+PCA_stat-varexp_boldmap.nii.gz                                                Percent of each voxel's variance in the optimally
+                                                                                                             combined data explained by the PCA components
+                                                                                                             retained for ICA. Not written when a mixing matrix
+                                                                                                             is provided.
+"ICA varexp img": model-tedana_stat-varexp_boldmap.nii.gz                                                    Percent of each voxel's variance in the optimally
+                                                                                                             combined data explained by all ICA components.
+"ICA accepted varexp img": model-tedana_stat-varexp_desc-accepted_boldmap.nii.gz                             Variance of the accepted components' contribution to
+                                                                                                             each voxel, as a percent of the voxel's total
+                                                                                                             variance. Betas come from the full ICA model.
+"ICA rejected varexp img": model-tedana_stat-varexp_desc-rejected_boldmap.nii.gz                             Variance of the rejected components' contribution to
+                                                                                                             each voxel, as a percent of the voxel's total
+                                                                                                             variance. Betas come from the full ICA model.
+                                                                                                             Because components are not orthogonal, the accepted,
+                                                                                                             rejected, and unmodeled maps need not sum to 100.
+"ICA unmodeled varexp img": model-tedana_stat-varexp_desc-unmodeled_boldmap.nii.gz                           Percent of each voxel's variance not explained by the
+                                                                                                             ICA components (100 minus the ICA varexp map).
+"ICA accepted components img": model-tedana_param-components_desc-accepted_boldmap.nii.gz                    High-kappa ICA coefficient feature set
+"z-scored ICA accepted components img": model-tedana_param-components_stat-z_desc-accepted_boldmap.nii.gz    Z-normalized spatial component maps
+"boilerplate txt": boilerplate.txt                                                                           A summary report for the workflow with relevant
+                                                                                                             citations.
+                                                                                                             Named report.txt in the bidsv1.5.0 and orig conventions.
+"low kappa ts img": desc-optcom+rejected_bold.nii.gz                                                         Combined time series from rejected components.
+"high kappa ts img": desc-optcom+accepted_bold.nii.gz                                                        High-kappa time series. This dataset does not
+                                                                                                             include thermal noise or low variance components.
+                                                                                                             Not the recommended dataset for analysis.
+"confounds tsv": desc-confounds_timeseries.tsv                                                               Summary time series measures, including RMSE measures
+                                                                                                             of T2*/S0 model fit. With censoring, also one
+                                                                                                             ``censored_volume_XX`` column per censored volume,
+                                                                                                             which is 1 at that volume and 0 elsewhere.
+"references bib": references.bib                                                                             The BibTeX entries for references cited in
+                                                                                                             the boilerplate.
+"Rica launcher py": scripts/open_rica_report.py                                                              Script that opens the outputs in Rica, the interactive
+                                                                                                             component viewer. Run it with ``python``.
 
-===========================================================================  =====================================================
+===========================================================================================================  =====================================================
+
+Figures
+-------
+
+Unless ``--no-reports`` is used, tedana also writes figures for the HTML report
+into a ``figures`` folder.
+Each figure is only written when the data it shows are.
+``[comp]`` is the zero-padded component number.
+
+==========================================================================================================  =============================================================
+Key: Filename                                                                                               Content
+==========================================================================================================  =============================================================
+"adaptive mask svg": figures/desc-adaptiveGoodSignal_mask.svg                                               Adaptive mask, overlaid on the mean optimally combined image.
+"t2star svg": figures/T2starmap.svg                                                                         T2* map.
+"t2star histogram svg": figures/desc-histogram_T2starmap.svg                                                Histogram of T2* values.
+"s0 svg": figures/S0map.svg                                                                                 S0 map.
+"s0 histogram svg": figures/desc-histogram_S0map.svg                                                        Histogram of S0 values.
+"t2star variance svg": figures/stat-variance_T2starmap.svg                                                  Variance of the T2* estimates (``fittype`` "curvefit").
+"s0 variance svg": figures/stat-variance_S0map.svg                                                          Variance of the S0 estimates (``fittype`` "curvefit").
+"t2star-s0 covariance svg": figures/stat-covariance_desc-t2star+s0_boldmap.svg                              Covariance of T2* and S0 (``fittype`` "curvefit").
+"rmse svg": figures/stat-rmse_desc-decay_boldmap.svg                                                        Map of the decay model fit's RMSE.
+"rmse timeseries svg": figures/stat-rmse_desc-decay_timeseries.svg                                          Time series of the decay model fit's RMSE.
+"combined carpet svg": figures/desc-optcom_bold.svg                                                         Carpet plot of the optimally combined data.
+"denoised carpet svg": figures/desc-denoised_bold.svg                                                       Carpet plot of the denoised data.
+"high kappa carpet svg": figures/desc-optcom+accepted_bold.svg                                              Carpet plot of the accepted components' data.
+"low kappa carpet svg": figures/desc-optcom+rejected_bold.svg                                               Carpet plot of the rejected components' data.
+"has gs combined carpet svg": figures/desc-optcom+globalSignal_bold.svg                                     Carpet plot of the data before GSR.
+"mir denoised carpet svg": figures/desc-optcom+MIRDenoised_bold.svg                                         Carpet plot of the denoised data after MIR.
+"ICA accepted mir denoised carpet svg": figures/desc-optcom+accepted+MIRDenoised_bold.svg                   Carpet plot of the accepted data after MIR.
+"ICA component png": figures/model-tedana_param-components_item-[comp]_boldmap.png                          Map, time series, and spectrum of one ICA component.
+"PCA criteria svg": figures/model-tedana+PCA_desc-criteria_metrics.svg                                      PCA dimensionality criteria curves.
+"PCA variance explained svg": figures/model-tedana+PCA_desc-varexp_metrics.svg                              PCA cumulative variance explained curve.
+"PCA varexp svg": figures/model-tedana+PCA_stat-varexp_boldmap.svg                                          Map of the variance explained by the PCA components.
+"ICA varexp svg": figures/model-tedana_stat-varexp_boldmap.svg                                              Map of the variance explained by the ICA components.
+"ICA accepted varexp svg": figures/model-tedana_stat-varexp_desc-accepted_boldmap.svg                       Map of the variance explained by accepted components.
+"ICA rejected varexp svg": figures/model-tedana_stat-varexp_desc-rejected_boldmap.svg                       Map of the variance explained by rejected components.
+"ICA unmodeled varexp svg": figures/model-tedana_stat-varexp_desc-unmodeled_boldmap.svg                     Map of the variance not explained by ICA.
+"gs svg": figures/desc-globalSignal_map.svg                                                                 Global signal map, time series, and spectrum (GSR).
+"t1 like svg": figures/desc-T1likeEffect_min.svg                                                            T1-like effect map, time series, and spectrum (MIR).
+"external regressors svg": figures/desc-externalRegressors_timeseries.svg                                   Time series of the external regressors.
+"external regressor correlations svg": figures/model-tedana_desc-externalRegressorCorrelations_metrics.svg  Correlations of external regressors and components.
+==========================================================================================================  =============================================================
 
 If ``verbose`` is set to True
 -----------------------------
 
-=============================================================================================  =====================================================
-Key: Filename                                                                                  Content
-=============================================================================================  =====================================================
-"limited t2star img": desc-limited_T2starmap.nii.gz                                            Limited T2* map/time series.
-                                                                                               Values are in seconds.
-                                                                                               Unlike the full T2* maps, if only one 1 echo contains
-                                                                                               good data the limited map will have NaN
-"limited s0 img": desc-limited_S0map.nii.gz                                                    Limited S0 map/time series.
-                                                                                               Unlike the full S0 maps, if only one 1 echo contains
-                                                                                               good data the limited map will have NaN
-"whitened img": desc-optcom_whitened_bold                                                      The optimally combined data after whitening
-"echo weight [PCA|ICA] maps split img": echo-[echo]_desc-[PCA|ICA]_components.nii.gz           Echo-wise PCA/ICA component weight maps.
-"echo T2 [PCA|ICA] split img": echo-[echo]_desc-[PCA|ICA]T2ModelPredictions_components.nii.gz  Component- and voxel-wise R2-model predictions,
-                                                                                               separated by echo.
-"echo S0 [PCA|ICA] split img": echo-[echo]_desc-[PCA|ICA]S0ModelPredictions_components.nii.gz  Component- and voxel-wise S0-model predictions,
-                                                                                               separated by echo.
-"[PCA|ICA] component weights img": desc-[PCA|ICA]AveragingWeights_components.nii.gz            Component-wise averaging weights for metric
-                                                                                               calculation.
-"[PCA|ICA] component F-S0 img": desc-[PCA|ICA]S0_stat-F_statmap.nii.gz                         F-statistic map for each component, for the S0 model.
-"[PCA|ICA] component F-T2 img": desc-[PCA|ICA]T2_stat-F_statmap.nii.gz                         F-statistic map for each component, for the T2 model.
-"PCA reduced img": desc-optcomPCAReduced_bold.nii.gz                                           Optimally combined data after dimensionality
-                                                                                               reduction with PCA. This is the input to the ICA.
-"high kappa ts split img": echo-[echo]_desc-Accepted_bold.nii.gz                               High-Kappa time series for echo number ``echo``
-"low kappa ts split img": echo-[echo]_desc-Rejected_bold.nii.gz                                Low-Kappa time series for echo number ``echo``
-"denoised ts split img": echo-[echo]_desc-Denoised_bold.nii.gz                                 Denoised time series for echo number ``echo``
-=============================================================================================  =====================================================
+============================================================================================================================  =====================================================
+Key: Filename                                                                                                                 Content
+============================================================================================================================  =====================================================
+"limited t2star img": desc-limited_T2starmap.nii.gz                                                                           Limited T2* map/time series.
+                                                                                                                              Values are in seconds.
+                                                                                                                              Unlike the full T2* maps, if only one 1 echo contains
+                                                                                                                              good data the limited map will have NaN
+"limited s0 img": desc-limited_S0map.nii.gz                                                                                   Limited S0 map/time series.
+                                                                                                                              Unlike the full S0 maps, if only one 1 echo contains
+                                                                                                                              good data the limited map will have NaN
+"whitened img": desc-optcom+whitened_bold.nii.gz                                                                              Optimally combined data after dimensionality
+                                                                                                                              reduction with PCA, z-scored over time.
+                                                                                                                              This is the input to the ICA.
+"echo weight [PCA|ICA] maps split img": echo-[echo]_model-[tedana+PCA|tedana]_param-components_boldmap.nii.gz                 Echo-wise PCA/ICA component weight maps.
+"echo T2 [PCA|ICA] split img": echo-[echo]_model-[tedana+PCA|tedana]_param-components_desc-T2ModelPredictions_boldmap.nii.gz  Component- and voxel-wise R2-model predictions,
+                                                                                                                              separated by echo.
+"echo S0 [PCA|ICA] split img": echo-[echo]_model-[tedana+PCA|tedana]_param-components_desc-S0ModelPredictions_boldmap.nii.gz  Component- and voxel-wise S0-model predictions,
+                                                                                                                              separated by echo.
+"[PCA|ICA] component weights img": model-[tedana+PCA|tedana]_param-components_desc-averagingWeights_boldmap.nii.gz            Component-wise averaging weights for metric
+                                                                                                                              calculation.
+"[PCA|ICA] component F-S0 img": model-[tedana+PCA|tedana]_stat-F_desc-S0_boldmap.nii.gz                                       F-statistic map for each component, for the S0 model.
+"[PCA|ICA] component F-T2 img": model-[tedana+PCA|tedana]_stat-F_desc-T2_boldmap.nii.gz                                       F-statistic map for each component, for the T2 model.
+"high kappa ts split img": echo-[echo]_desc-accepted_bold.nii.gz                                                              High-Kappa time series for echo number ``echo``
+"low kappa ts split img": echo-[echo]_desc-rejected_bold.nii.gz                                                               Low-Kappa time series for echo number ``echo``
+"denoised ts split img": echo-[echo]_desc-denoised_bold.nii.gz                                                                Denoised time series for echo number ``echo``
+============================================================================================================================  =====================================================
 
 If ``fittype`` is "curvefit"
 ----------------------------
 
-===========================================================================  =====================================================
-Key: Filename                                                                Content
-===========================================================================  =====================================================
-"t2star variance img": stat-variance_desc-t2star_statmap.nii.gz              Variance of the T2* estimates.
-"s0 variance img": stat-variance_desc-s0_statmap.nii.gz                      Variance of the S0 estimates.
-"t2star-s0 covariance img": stat-covariance_desc-t2star+s0_statmap.nii.gz    Covariance of the T2* and S0 estimates.
-===========================================================================  =====================================================
+=========================================================================  =====================================================
+Key: Filename                                                              Content
+=========================================================================  =====================================================
+"t2star variance img": stat-variance_T2starmap.nii.gz                      Variance of the T2* estimates.
+"s0 variance img": stat-variance_S0map.nii.gz                              Variance of the S0 estimates.
+"t2star-s0 covariance img": stat-covariance_desc-t2star+s0_boldmap.nii.gz  Covariance of the T2* and S0 estimates.
+=========================================================================  =====================================================
 
 If ``tedort`` is True
 ---------------------
 
-========================================================  =====================================================
-Key: Filename                                             Content
-========================================================  =====================================================
-"ICA orthogonalized mixing tsv": desc-ICAOrth_mixing.tsv  Mixing matrix with rejected components orthogonalized
-                                                          from accepted components
-========================================================  =====================================================
+===================================================================================  =====================================================
+Key: Filename                                                                        Content
+===================================================================================  =====================================================
+"ICA orthogonalized mixing tsv": model-tedana_param-mixing_desc-orth_timeseries.tsv  Mixing matrix with rejected components orthogonalized
+                                                                                     from accepted components
+===================================================================================  =====================================================
 
 If ``gscontrol`` includes 'gsr'
 -------------------------------
@@ -227,9 +309,9 @@ Key: Filename                                                      Content
 "gs img": desc-globalSignal_map.nii.gz                             Spatial global signal
 "confounds tsv": desc-confounds_timeseries.tsv                     Time series of global signal from optimally combined
                                                                    data will be added to this file.
-"has gs combined img": desc-optcomWithGlobalSignal_bold.nii.gz     Optimally combined time series with global signal
+"has gs combined img": desc-optcom+globalSignal_bold.nii.gz        Optimally combined time series with global signal
                                                                    retained.
-"removed gs combined img": desc-optcomNoGlobalSignal_bold.nii.gz   Optimally combined time series with global signal
+"removed gs combined img": desc-optcom+noGlobalSignal_bold.nii.gz  Optimally combined time series with global signal
                                                                    removed.
 =================================================================  =====================================================
 
@@ -239,15 +321,15 @@ If ``gscontrol`` includes 'mir'
 (Minimal intensity regression, which may help remove some T1 noise and
 was an option in the MEICA v2.5 code, but never fully explained or evaluted in a publication)
 
-=======================================================================================  =====================================================
-Key: Filename                                                                            Content
-=======================================================================================  =====================================================
-"t1 like img": desc-T1likeEffect_min.nii.gz                                              T1-like effect
-"mir denoised img": desc-optcomMIRDenoised_bold.nii.gz                                   Denoised time series after MIR
-"ICA MIR mixing tsv": desc-ICAMIRDenoised_mixing.tsv                                     ICA mixing matrix after MIR
-"ICA accepted mir component weights img": desc-ICAAcceptedMIRDenoised_components.nii.gz  high-kappa components after MIR
-"ICA accepted mir denoised img": desc-optcomAcceptedMIRDenoised_bold.nii.gz              high-kappa time series after MIR
-=======================================================================================  =====================================================
+================================================================================================================  =====================================================
+Key: Filename                                                                                                     Content
+================================================================================================================  =====================================================
+"t1 like img": desc-T1likeEffect_min.nii.gz                                                                       T1-like effect
+"mir denoised img": desc-optcom+MIRDenoised_bold.nii.gz                                                           Denoised time series after MIR
+"ICA MIR mixing tsv": model-tedana_param-mixing_desc-MIRDenoised_timeseries.tsv                                   ICA mixing matrix after MIR
+"ICA accepted mir component weights img": model-tedana_param-components_desc-accepted+MIRDenoised_boldmap.nii.gz  high-kappa components after MIR
+"ICA accepted mir denoised img": desc-optcom+accepted+MIRDenoised_bold.nii.gz                                     high-kappa time series after MIR
+================================================================================================================  =====================================================
 
 .. _classification-output-descriptions:
 
@@ -303,8 +385,9 @@ P007   rejected         Rho below fmin (only in stabilized PCA decision tree)
 ICA Classification Outputs
 --------------------------
 
-The component table is stored in ``desc-tedana_metrics.tsv`` or
-``tedana_metrics.tsv``.
+The component table is stored in ``model-tedana_metrics.tsv``
+(``desc-tedana_metrics.tsv`` in the ``bidsv1.5.0`` convention and ``tedana_metrics.tsv``
+in the ``orig`` convention).
 Each row is a component number.
 Each column is a metric that is calculated for each component.
 Short descriptions of each column metric are in the output log,
@@ -650,14 +733,16 @@ For each node it shows the function that was run, a short label describing what 
 node did, and the number of components that did and did not meet the node's condition.
 The last two counts are only reported for nodes that make a decision, so they are
 blank for setup nodes. This table is a flat view of the same information stored in
-``desc-ICA_decision_tree.json``, and is a quick way to see which criteria drove the
+``model-tedana_tree.json`` (``desc-ICA_decision_tree.json`` in the ``bidsv1.5.0``
+convention), and is a quick way to see which criteria drove the
 classification and how many components each one affected.
 
 The second table shows the classification of every component after each node of the
 tree, with one row per component and one column per node. Reading across a row shows
 how a component's label evolved, for example from ``unclassified`` to ``rejected``,
 as the tree was applied. It is the same information stored in
-``desc-ICA_status_table.tsv``, and is useful for understanding why a specific
+``model-tedana_statustable.tsv`` (``desc-ICA_status_table.tsv`` in the ``bidsv1.5.0``
+convention), and is useful for understanding why a specific
 component ended up accepted or rejected. The table can be scrolled horizontally when
 a run has many nodes.
 
@@ -843,7 +928,10 @@ Spatially focal patterns in these maps can help to identify problems.
 For example, a large amount of rejected variance in one region may reflect motion
 or another artifact concentrated there,
 while widespread unmodeled variance may suggest that too few components were retained.
-The maps are also written out as ``desc-[PCA|ICA|ICAAccepted|ICARejected|ICAUnmodeled]_stat-varexp_statmap.nii.gz``,
+The maps are also written out as
+``model-tedana+PCA_stat-varexp_boldmap.nii.gz`` (PCA) and
+``model-tedana_stat-varexp[_desc-accepted|_desc-rejected|_desc-unmodeled]_boldmap.nii.gz`` (ICA)
+(``desc-[...]_stat-varexp_statmap.nii.gz`` in the ``bidsv1.5.0`` convention),
 so that they can be compared across runs and participants.
 With censoring (``--exclude``), the maps are calculated from the retained volumes only.
 
@@ -861,8 +949,9 @@ way to inspect individual components, including 3D brain visualization using Nii
 The Rica Launcher Script
 ------------------------
 
-Every ``tedana`` run creates a launcher script ``open_rica_report.py`` in the output
-directory. When you run this script, it will:
+Every ``tedana`` run creates a launcher script, ``scripts/open_rica_report.py``, in the
+output directory (``open_rica_report.py`` in the ``bidsv1.5.0`` and ``orig`` conventions).
+When you run this script, it will:
 
 1. Check for Rica files (from environment variable, cache, or download)
 2. Download Rica from the `ME-ICA/rica GitHub releases <https://github.com/ME-ICA/rica/releases>`_
@@ -882,7 +971,7 @@ After running ``tedana``, open the Rica visualization:
 .. code-block:: bash
 
     cd output
-    python open_rica_report.py
+    python scripts/open_rica_report.py
 
 Press ``Ctrl+C`` in the terminal to stop the server when you're done.
 
@@ -891,13 +980,13 @@ Rica Output Files
 
 The following files are created in the output directory:
 
-==================================  ===========================================================
-File                                Description
-==================================  ===========================================================
-``open_rica_report.py``             Cross-platform launcher script (created by tedana)
-``rica/index.html``                 Rica web application (created when launcher is run)
-``rica/rica_server.py``             HTTP server script (created when launcher is run)
-==================================  ===========================================================
+===============================  ===========================================================
+File                             Description
+===============================  ===========================================================
+``scripts/open_rica_report.py``  Cross-platform launcher script (created by tedana)
+``rica/index.html``              Rica web application (created when launcher is run)
+``rica/rica_server.py``          HTTP server script (created when launcher is run)
+===============================  ===========================================================
 
 .. note::
 
@@ -941,7 +1030,7 @@ The path should point to a directory containing the required Rica files:
     export TEDANA_RICA_PATH=/path/to/rica/build
 
     # Then run the launcher script
-    python open_rica_report.py
+    python scripts/open_rica_report.py
 
 To make this permanent, add the export line to your shell configuration file
 (e.g., ``~/.bashrc``, ``~/.zshrc``, or ``~/.bash_profile``).
@@ -966,7 +1055,7 @@ build output directory:
     export TEDANA_RICA_PATH=~/GitHub/rica/build
 
     # Run the launcher script
-    python open_rica_report.py
+    python scripts/open_rica_report.py
 
 
 Troubleshooting Rica
@@ -999,7 +1088,7 @@ Possible solutions:
        export TEDANA_RICA_PATH=~/rica-bundle
 
        # Run the launcher
-       python open_rica_report.py
+       python scripts/open_rica_report.py
 
 3. **Use the standard HTML report** - The standard HTML report in the output
    directory provides similar functionality without requiring Rica.
@@ -1010,7 +1099,7 @@ To force a fresh download of Rica (e.g., to get a newer version):
 
 .. code-block:: bash
 
-    python open_rica_report.py --force-download
+    python scripts/open_rica_report.py --force-download
 
 **Clearing the Rica cache:**
 
@@ -1042,7 +1131,7 @@ This means ports 8000-8009 are all in use. You can specify a different starting 
 
 .. code-block:: bash
 
-    python open_rica_report.py --port 9000
+    python scripts/open_rica_report.py --port 9000
 
 **Browser does not open automatically:**
 
@@ -1053,7 +1142,7 @@ If the browser doesn't open, you can:
 
    .. code-block:: bash
 
-       python open_rica_report.py --no-open
+       python scripts/open_rica_report.py --no-open
        # Then open http://localhost:8000/rica/index.html in your browser
 
 **Browser shows old version of Rica after update:**
@@ -1067,7 +1156,8 @@ Citable workflow summaries
 **************************
 
 ``tedana`` generates a report for the workflow, customized based on the parameters used and including relevant citations.
-The report is saved in a plain-text file, report.txt, in the output directory.
+The report is saved in a plain-text file, boilerplate.txt, in the output directory
+(report.txt in the ``bidsv1.5.0`` and ``orig`` conventions).
 
 An example report
 

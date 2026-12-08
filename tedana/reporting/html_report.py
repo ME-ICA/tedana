@@ -3,7 +3,6 @@
 import logging
 import os
 import re
-from os.path import join as opj
 from pathlib import Path
 
 import numpy as np
@@ -84,23 +83,66 @@ def _get_template_env():
     return template_env
 
 
-def _generate_buttons(out_dir, io_generator):
-    images_list = [img for img in os.listdir(out_dir) if ".svg" in img]
+#: Carpet plots in the report: (name used by the report's buttons, figure key).
+CARPET_FIGURES = (
+    ("optcom", "combined carpet svg"),
+    ("denoised", "denoised carpet svg"),
+    ("accepted", "high kappa carpet svg"),
+    ("rejected", "low kappa carpet svg"),
+    ("denoised_mir", "mir denoised carpet svg"),
+    ("accepted_mir", "ICA accepted mir denoised carpet svg"),
+    ("optcom_nogsr", "has gs combined carpet svg"),
+)
+
+#: Variance explained maps in the report: (label, figure key).
+VARIANCE_EXPLAINED_PLOTS = (
+    ("PCA", "PCA varexp svg"),
+    ("ICA", "ICA varexp svg"),
+    ("ICAAccepted", "ICA accepted varexp svg"),
+    ("ICARejected", "ICA rejected varexp svg"),
+    ("ICAUnmodeled", "ICA unmodeled varexp svg"),
+)
+
+
+def _report_figure(io_generator, key):
+    """Locate a figure relative to the HTML report.
+
+    Parameters
+    ----------
+    io_generator : :obj:`tedana.io.OutputGenerator`
+        The output generator for this workflow.
+    key : str
+        The figure's description in the output configuration.
+
+    Returns
+    -------
+    relative_path : str
+        The figure's path relative to the directory containing the report.
+    exists : bool
+        Whether the figure exists.
+    """
+    figure_path = io_generator.get_name(key)
+    report_dir = os.path.dirname(io_generator.get_name("report html"))
+    relative_path = Path(os.path.relpath(figure_path, report_dir)).as_posix()
+    return f"./{relative_path}", os.path.isfile(figure_path)
+
+
+def _generate_buttons(io_generator):
     optcom_nogsr_disp = "none"
     optcom_name = ""
-    if f"{io_generator.prefix}carpet_optcom_nogsr.svg" in images_list:
+    if _report_figure(io_generator, "has gs combined carpet svg")[1]:
         optcom_nogsr_disp = "block"
         optcom_name = "before MIR"
 
     denoised_mir_disp = "none"
     denoised_name = ""
-    if f"{io_generator.prefix}carpet_denoised_mir.svg" in images_list:
+    if _report_figure(io_generator, "mir denoised carpet svg")[1]:
         denoised_mir_disp = "block"
         denoised_name = "before MIR"
 
     accepted_mir_disp = "none"
     accepted_name = ""
-    if f"{io_generator.prefix}carpet_accepted_mir.svg" in images_list:
+    if _report_figure(io_generator, "ICA accepted mir denoised carpet svg")[1]:
         accepted_mir_disp = "block"
         accepted_name = "before MIR"
 
@@ -123,7 +165,7 @@ def _update_template_bokeh(
     bokeh_id,
     info_table,
     about,
-    prefix,
+    io_generator,
     references,
     bokeh_js,
     buttons,
@@ -143,8 +185,8 @@ def _update_template_bokeh(
         HTML div created by _generate_info_table()
     about : str
         Reporting information for a given run
-    prefix : str
-        Prefix for the outputted figures
+    io_generator : :obj:`tedana.io.OutputGenerator`
+        The output generator for this workflow, which locates the figures.
     references : str
         BibTeX references associated with the reporting information
     bokeh_js : str
@@ -164,102 +206,83 @@ def _update_template_bokeh(
     -------
     HTMLReport : an instance of a populated HTML report
     """
-    # Initial carpet plot (default one)
-    initial_carpet = f"./figures/{prefix}carpet_optcom.svg"
+    # Rica launcher script, relative to the output directory
+    rica_launcher = Path(
+        os.path.relpath(io_generator.get_name("Rica launcher py"), io_generator.out_dir),
+    ).as_posix()
 
-    # Get the figures directory - relative to the directory containing the references file
-    base_dir = os.path.dirname(references)
-    figures_dir = os.path.join(base_dir, "figures")
-
-    # List all files in the figures directory
-    files_in_figures = os.listdir(figures_dir)
+    # Carpet plots
+    carpet_plots = {name: _report_figure(io_generator, key)[0] for name, key in CARPET_FIGURES}
+    initial_carpet = carpet_plots["optcom"]
 
     # Adaptive mask image
-    adaptive_mask_filename = f"{prefix}adaptive_mask.svg"
-    adaptive_mask = f"./figures/{adaptive_mask_filename}"
-    adaptive_mask_exists = adaptive_mask_filename in files_in_figures
-    LGR.info(
-        f"Checking for adaptive mask: {adaptive_mask_filename}, exists: {adaptive_mask_exists}"
-    )
+    adaptive_mask, adaptive_mask_exists = _report_figure(io_generator, "adaptive mask svg")
+    LGR.info(f"Checking for adaptive mask: {adaptive_mask}, exists: {adaptive_mask_exists}")
 
     # Check for T2* images
-    t2star_brain_filename = f"{prefix}t2star_brain.svg"
-    t2star_histogram_filename = f"{prefix}t2star_histogram.svg"
-    t2star_brain = f"./figures/{t2star_brain_filename}"
-    t2star_histogram = f"./figures/{t2star_histogram_filename}"
-    t2star_variance_filename = f"{prefix}stat-variance_desc-t2star_statmap.svg"
-    t2star_variance = f"./figures/{t2star_variance_filename}"
+    t2star_brain, t2star_brain_exists = _report_figure(io_generator, "t2star svg")
+    t2star_histogram, t2star_histogram_exists = _report_figure(
+        io_generator,
+        "t2star histogram svg",
+    )
+    t2star_variance, t2star_variance_exists = _report_figure(io_generator, "t2star variance svg")
 
     # Check for S0 images
-    s0_brain_filename = f"{prefix}s0_brain.svg"
-    s0_histogram_filename = f"{prefix}s0_histogram.svg"
-    s0_brain = f"./figures/{s0_brain_filename}"
-    s0_histogram = f"./figures/{s0_histogram_filename}"
-    s0_variance_filename = f"{prefix}stat-variance_desc-s0_statmap.svg"
-    s0_variance = f"./figures/{s0_variance_filename}"
-    t2s_s0_covariance_filename = f"{prefix}stat-covariance_desc-t2star+s0_statmap.svg"
-    t2s_s0_covariance = f"./figures/{t2s_s0_covariance_filename}"
+    s0_brain, s0_brain_exists = _report_figure(io_generator, "s0 svg")
+    s0_histogram, s0_histogram_exists = _report_figure(io_generator, "s0 histogram svg")
+    s0_variance, s0_variance_exists = _report_figure(io_generator, "s0 variance svg")
+    t2s_s0_covariance, t2s_s0_covariance_exists = _report_figure(
+        io_generator,
+        "t2star-s0 covariance svg",
+    )
 
     # Check for RMSE images
-    rmse_brain_filename = f"{prefix}rmse_brain.svg"
-    rmse_timeseries_filename = f"{prefix}rmse_timeseries.svg"
-    rmse_brain = f"./figures/{rmse_brain_filename}"
-    rmse_timeseries = f"./figures/{rmse_timeseries_filename}"
+    rmse_brain, rmse_brain_exists = _report_figure(io_generator, "rmse svg")
+    rmse_timeseries, rmse_timeseries_exists = _report_figure(io_generator, "rmse timeseries svg")
 
     # Check for PCA dimensionality figures
-    pca_criteria_filename = f"{prefix}pca_criteria.svg"
-    pca_variance_filename = f"{prefix}pca_variance_explained.svg"
-    pca_criteria_plot = f"./figures/{pca_criteria_filename}"
-    pca_variance_plot = f"./figures/{pca_variance_filename}"
-    mapca_exists = (
-        pca_criteria_filename in files_in_figures and pca_variance_filename in files_in_figures
+    pca_criteria_plot, pca_criteria_exists = _report_figure(io_generator, "PCA criteria svg")
+    pca_variance_plot, pca_variance_exists = _report_figure(
+        io_generator,
+        "PCA variance explained svg",
     )
+    mapca_exists = pca_criteria_exists and pca_variance_exists
 
     # Check for voxel-wise variance explained maps
     varexp_plots = {}
-    for desc in ("PCA", "ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
-        varexp_filename = f"{prefix}desc-{desc}_stat-varexp_statmap.svg"
-        if varexp_filename in files_in_figures:
-            varexp_plots[desc] = f"./figures/{varexp_filename}"
+    for label, key in VARIANCE_EXPLAINED_PLOTS:
+        varexp_plot, varexp_exists = _report_figure(io_generator, key)
+        if varexp_exists:
+            varexp_plots[label] = varexp_plot
 
     LGR.info(f"Variance explained maps exist: {sorted(varexp_plots)}")
     pca_exists = mapca_exists or "PCA" in varexp_plots
 
     # Check for gscontrol images
-    gsr_filename = f"{prefix}gsr_boldmap.svg"
-    mir_filename = f"{prefix}mir_boldmap.svg"
-    gsr_file = f"./figures/{gsr_filename}"
-    mir_file = f"./figures/{mir_filename}"
-    gsr = gsr_filename in files_in_figures
-    mir = mir_filename in files_in_figures
+    gsr_file, gsr = _report_figure(io_generator, "gs svg")
+    mir_file, mir = _report_figure(io_generator, "t1 like svg")
 
     # Check if each set of images exists
-    t2star_exists = (
-        t2star_brain_filename in files_in_figures and t2star_histogram_filename in files_in_figures
-    )
-    s0_exists = s0_brain_filename in files_in_figures and s0_histogram_filename in files_in_figures
-    rmse_exists = (
-        rmse_brain_filename in files_in_figures and rmse_timeseries_filename in files_in_figures
-    )
+    t2star_exists = t2star_brain_exists and t2star_histogram_exists
+    s0_exists = s0_brain_exists and s0_histogram_exists
+    rmse_exists = rmse_brain_exists and rmse_timeseries_exists
     LGR.info(f"T2* files exist: {t2star_exists}")
     LGR.info(f"S0 files exist: {s0_exists}")
     LGR.info(f"RMSE files exist: {rmse_exists}")
 
-    variance_exists = (
-        t2star_variance_filename in files_in_figures
-        and s0_variance_filename in files_in_figures
-        and t2s_s0_covariance_filename in files_in_figures
-    )
+    variance_exists = t2star_variance_exists and s0_variance_exists and t2s_s0_covariance_exists
     LGR.info(f"Variance files exist: {variance_exists}")
 
     # Check for external regressors
-    erc_filename = f"{prefix}confound_correlations.svg"
-    external_regressors_exist = erc_filename in files_in_figures
-    external_regressor_correlations = f"./figures/{erc_filename}"
+    external_regressor_correlations, external_regressors_exist = _report_figure(
+        io_generator,
+        "external regressor correlations svg",
+    )
     LGR.info(f"External regressors exist: {external_regressors_exist}")
-    ert_filename = f"{prefix}external_regressors_timeseries.svg"
-    external_regressor_timeseries_exist = ert_filename in files_in_figures
-    external_regressor_timeseries = f"./figures/{ert_filename}"
+    external_regressor_timeseries, external_regressor_timeseries_exist = _report_figure(
+        io_generator,
+        "external regressors svg",
+    )
 
     # A tab is only rendered if it has content. Info, ICA and Carpet are always populated,
     # but the decay figures are not regenerated by every workflow and the decision tree
@@ -285,7 +308,8 @@ def _update_template_bokeh(
         content=bokeh_id,
         info=info_table,
         about=about,
-        prefix=prefix,
+        carpetPlots=carpet_plots,
+        ricaLauncher=rica_launcher,
         initialCarpet=initial_carpet,
         adaptiveMask=adaptive_mask,
         adaptiveMaskExists=adaptive_mask_exists,
@@ -748,13 +772,13 @@ def generate_report(
     kr_script, kr_div = embed.components(app)
 
     # Generate html of buttons (only for images that were generated)
-    buttons_html = _generate_buttons(opj(io_generator.out_dir, "figures"), io_generator)
+    buttons_html = _generate_buttons(io_generator)
 
     # Read in relevant methods
-    with open(opj(io_generator.out_dir, f"{io_generator.prefix}report.txt"), "r+") as f:
+    with open(io_generator.get_name("boilerplate txt"), "r+") as f:
         about = f.read()
 
-    references = opj(io_generator.out_dir, f"{io_generator.prefix}references.bib")
+    references = io_generator.get_name("references bib")
 
     # Read info table
     data_descr_path = io_generator.get_name("data description json")
@@ -798,7 +822,7 @@ def generate_report(
         info_table=info_table,
         about=about,
         references=references,
-        prefix=io_generator.prefix,
+        io_generator=io_generator,
         bokeh_js=kr_script,
         buttons=buttons_html,
         tsne=tsne_html,
@@ -807,5 +831,5 @@ def generate_report(
         qc_card=qc_card,
     )
     html = _save_as_html(body)
-    with open(opj(io_generator.out_dir, f"{io_generator.prefix}tedana_report.html"), "wb") as f:
+    with open(io_generator.get_name("report html"), "wb") as f:
         f.write(html.encode("utf-8"))

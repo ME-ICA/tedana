@@ -84,8 +84,8 @@ and an index of "bad" components.
   confounds_file = "sub-01_task-rest_desc-confounds_timeseries.tsv"
 
   # Files from tedana (after running on fMRIPrepped data)
-  mixing_file = "sub-01_task-rest_desc-ICA_mixing.tsv"
-  metrics_file = "sub-01_task-rest_desc-tedana_metrics.tsv"
+  mixing_file = "sub-01_task-rest_model-tedana_param-mixing_timeseries.tsv"
+  metrics_file = "sub-01_task-rest_model-tedana_metrics.tsv"
 
   # Load the mixing matrix
   mixing_df = pd.read_table(mixing_file)  # Shape is time-by-components

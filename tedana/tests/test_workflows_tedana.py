@@ -1,5 +1,6 @@
 """Tests for tedana.workflows.tedana that do not need downloaded data."""
 
+import json
 import warnings
 
 import nibabel as nb
@@ -98,9 +99,9 @@ def _censoring_reported(out_dir):
     return {
         "table": (out_dir / "desc-censoring_timeseries.tsv").exists(),
         "sidecar": (out_dir / "desc-censoring_timeseries.json").exists(),
-        "summary card": "Temporal censoring" in (out_dir / "tedana_report.html").read_text(),
+        "summary card": "Temporal censoring" in (out_dir / "report.html").read_text(),
         "carpet plot": (
-            "volumes censored" in (out_dir / "figures" / "carpet_optcom.svg").read_text()
+            "volumes censored" in (out_dir / "figures" / "desc-optcom_bold.svg").read_text()
         ),
     }
 
@@ -124,7 +125,9 @@ def test_tedana_workflow_uncensored_rerun():
         )
         reported = _censoring_reported(out_dir)
         assert set(reported.values()) == {exclude is not None}, reported
-        assert ("were censored" in (out_dir / "report.txt").read_text()) == (exclude is not None)
+        assert ("were censored" in (out_dir / "boilerplate.txt").read_text()) == (
+            exclude is not None
+        )
 
         # Reclassification follows the run that it starts from
         ica_reclassify_workflow(
@@ -135,6 +138,93 @@ def test_tedana_workflow_uncensored_rerun():
         )
         reported = _censoring_reported(reclassify_dir)
         assert set(reported.values()) == {exclude is not None}, reported
+
+
+@pytest.mark.parametrize(
+    ("convention", "expected", "unexpected"),
+    [
+        (
+            "bids",
+            [
+                "dataset_description.json",
+                "sub-01_model-tedana_tree.json",
+                "sub-01_model-tedana_statustable.tsv",
+                "sub-01_model-tedana_param-components_stat-z_boldmap.nii.gz",
+                "sub-01_report.html",
+                "sub-01_boilerplate.txt",
+                "scripts/open_rica_report.py",
+                "figures/sub-01_desc-optcom_bold.svg",
+                "figures/sub-01_model-tedana_param-components_item-000_boldmap.png",
+            ],
+            [
+                "sub-01_dataset_description.json",
+                "sub-01_tedana_report.html",
+                "open_rica_report.py",
+            ],
+        ),
+        (
+            "bidsv1.5.0",
+            [
+                "sub-01_dataset_description.json",
+                "sub-01_desc-ICA_decision_tree.json",
+                "sub-01_desc-ICA_status_table.tsv",
+                "sub-01_desc-ICA_stat-z_components.nii.gz",
+                "sub-01_tedana_report.html",
+                "sub-01_report.txt",
+                "open_rica_report.py",
+                "figures/sub-01_carpet_optcom.svg",
+                "figures/sub-01_comp_000.png",
+            ],
+            ["dataset_description.json", "sub-01_report.html", "scripts"],
+        ),
+    ],
+)
+def test_tedana_workflow_conventions(tmp_path, convention, expected, unexpected):
+    """Outputs, including the report and figures, are named by the convention."""
+    files, mask_file = _write_synthetic_data(tmp_path)
+    out_dir = tmp_path / "out"
+    tedana_workflow(
+        files,
+        TES,
+        out_dir=str(out_dir),
+        mask=mask_file,
+        tedpca=5,
+        maxrestart=0,
+        prefix="sub-01",
+        convention=convention,
+    )
+
+    for name in expected:
+        assert (out_dir / name).exists(), name
+
+    for name in unexpected:
+        assert not (out_dir / name).exists(), name
+
+    # The report links to the figures by their names in this convention
+    if convention == "bids":
+        report_name = "sub-01_report.html"
+        comp_template = (
+            "./figures/sub-01_model-tedana_param-components_item-COMPONENT_NUMBER_boldmap.png"
+        )
+    else:
+        report_name = "sub-01_tedana_report.html"
+        comp_template = "./figures/sub-01_comp_COMPONENT_NUMBER.png"
+
+    report = (out_dir / report_name).read_text()
+    carpet = next(name for name in expected if name.endswith("bold.svg") or "carpet" in name)
+    assert f'"./{carpet}"' in report
+    assert comp_template in report
+
+    # dataset_description.json reports the BIDS version that the names follow
+    description_name = next(name for name in expected if name.endswith("dataset_description.json"))
+    description = json.loads((out_dir / description_name).read_text())
+    assert description["BIDSVersion"] == ("1.11.2" if convention == "bids" else "1.5.0")
+
+    # The launcher serves the output directory
+    launcher_name = next(name for name in expected if name.endswith("open_rica_report.py"))
+    launcher = (out_dir / launcher_name).read_text()
+    data_dir = ".." if convention == "bids" else "."
+    assert f"DATA_DIR = '{data_dir}'" in launcher
 
 
 def test_tedana_workflow_censoring_methods_text():
@@ -149,7 +239,7 @@ def test_tedana_workflow_censoring_methods_text():
         "no_reports": True,
     }
     tedana_workflow(files, TES, out_dir=str(test_dir / "ica"), **kwargs)
-    mixing_file = str(test_dir / "ica" / "desc-ICA_mixing.tsv")
+    mixing_file = str(test_dir / "ica" / "model-tedana_param-mixing_timeseries.tsv")
     tedana_workflow(
         files,
         TES,
@@ -160,7 +250,9 @@ def test_tedana_workflow_censoring_methods_text():
 
     estimated = "were estimated by regressing those volumes onto the component maps"
     supplied = "were taken from the user-supplied mixing matrix"
-    reports = {label: (test_dir / label / "report.txt").read_text() for label in ("ica", "mix")}
+    reports = {
+        label: (test_dir / label / "boilerplate.txt").read_text() for label in ("ica", "mix")
+    }
     assert estimated in reports["ica"]
     assert supplied not in reports["ica"]
     assert supplied in reports["mix"]
@@ -253,7 +345,7 @@ def test_tedana_workflow_censoring_verbose():
         verbose=True,
     )
     for i_echo in range(len(TES)):
-        data = nb.load(out_dir / f"echo-{i_echo + 1}_desc-Denoised_bold.nii.gz").get_fdata()
+        data = nb.load(out_dir / f"echo-{i_echo + 1}_desc-denoised_bold.nii.gz").get_fdata()
         assert data.shape[-1] == 30
         assert np.all(data[..., [3, 4, 20]].std(axis=(0, 1, 2)) > 0)
 

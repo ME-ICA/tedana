@@ -250,7 +250,7 @@ component analysis (PCA).
 The goal of this step is to make it easier for the later ICA decomposition to converge.
 Dimensionality reduction is a common step prior to ICA.
 TEDPCA applies PCA to the optimally combined data in order to decompose it into component maps and
-time series (saved as **desc-PCA_mixing.tsv**).
+time series (saved as **model-tedana+PCA_param-mixing_timeseries.tsv**).
 Here we can see time series for some example components (we don't really care about the maps):
 
 .. image:: /_static/a11_pca_component_timeseries.png
@@ -345,9 +345,9 @@ The dimensionally reduced optimally combined data are first subjected to ICA in
 order to fit a mixing matrix to the whitened data.
 ``tedana`` can use a single interation of FastICA or multiple interations of robustICA,
 with an explanation of those approaches `in our FAQ`_.
-This generates a number of independent timeseries (saved as **desc-ICA_mixing.tsv**),
+This generates a number of independent timeseries (saved as **model-tedana_param-mixing_timeseries.tsv**),
 as well as parameter estimate maps which show the spatial loading of these components on the
-brain (**desc-ICA_components.nii.gz**).
+brain (**model-tedana_param-components_boldmap.nii.gz**).
 
 .. image:: /_static/a13_ica_component_timeseries.png
 
@@ -380,7 +380,7 @@ The blue and red lines show the predicted values for the :math:`S_0` and
 A decision tree is applied to :math:`\kappa`, :math:`\rho`, and other metrics in order to
 classify ICA components as TE-dependent (BOLD signal),
 TE-independent (non-BOLD noise), or neither (to be ignored).
-These classifications are saved in **desc-tedana_metrics.tsv**.
+These classifications are saved in **model-tedana_metrics.tsv**.
 The actual decision tree is dependent on the component selection algorithm employed.
 ``tedana`` includes three options `tedana_orig`, `meica` and `minimal`
 (which uses hardcoded thresholds applied to each of the metrics).

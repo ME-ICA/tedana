@@ -1,278 +1,519 @@
 {
     "adaptive mask img": {
         "orig": "adaptive_mask",
-        "bidsv1.5.0": "desc-adaptiveGoodSignal_mask"
+        "bidsv1.5.0": "desc-adaptiveGoodSignal_mask",
+        "bidsv1.11.2": "desc-adaptiveGoodSignal_mask"
     },
     "t2star img": {
         "orig": "t2svG",
-        "bidsv1.5.0": "T2starmap"
+        "bidsv1.5.0": "T2starmap",
+        "bidsv1.11.2": "T2starmap"
     },
     "s0 img": {
         "orig": "s0vG",
-        "bidsv1.5.0": "S0map"
+        "bidsv1.5.0": "S0map",
+        "bidsv1.11.2": "S0map"
     },
     "fit failures img": {
         "orig": "fit_failures",
-        "bidsv1.5.0": "desc-decayFitFailures_mask"
+        "bidsv1.5.0": "desc-decayFitFailures_mask",
+        "bidsv1.11.2": "desc-decayFitFailures_mask"
     },
     "t2star variance img": {
         "orig": "t2s_var",
-        "bidsv1.5.0": "stat-variance_desc-t2star_statmap"
+        "bidsv1.5.0": "stat-variance_desc-t2star_statmap",
+        "bidsv1.11.2": "stat-variance_T2starmap"
     },
     "s0 variance img": {
         "orig": "s0_var",
-        "bidsv1.5.0": "stat-variance_desc-s0_statmap"
+        "bidsv1.5.0": "stat-variance_desc-s0_statmap",
+        "bidsv1.11.2": "stat-variance_S0map"
     },
     "t2star-s0 covariance img": {
         "orig": "t2s_s0_covar",
-        "bidsv1.5.0": "stat-covariance_desc-t2star+s0_statmap"
+        "bidsv1.5.0": "stat-covariance_desc-t2star+s0_statmap",
+        "bidsv1.11.2": "stat-covariance_desc-t2star+s0_boldmap"
     },
     "combined img": {
         "orig": "ts_OC",
-        "bidsv1.5.0": "desc-optcom_bold"
+        "bidsv1.5.0": "desc-optcom_bold",
+        "bidsv1.11.2": "desc-optcom_bold"
     },
     "rmse img": {
         "orig": "rmse",
-        "bidsv1.5.0": "desc-rmse_statmap"
+        "bidsv1.5.0": "desc-rmse_statmap",
+        "bidsv1.11.2": "stat-rmse_desc-decay_boldmap"
     },
     "confounds tsv": {
         "orig": "confounds",
-        "bidsv1.5.0": "desc-confounds_timeseries"
+        "bidsv1.5.0": "desc-confounds_timeseries",
+        "bidsv1.11.2": "desc-confounds_timeseries"
     },
     "censoring tsv": {
         "orig": "censoring",
-        "bidsv1.5.0": "desc-censoring_timeseries"
+        "bidsv1.5.0": "desc-censoring_timeseries",
+        "bidsv1.11.2": "desc-censoring_timeseries"
     },
     "censoring json": {
         "orig": "censoring",
-        "bidsv1.5.0": "desc-censoring_timeseries"
+        "bidsv1.5.0": "desc-censoring_timeseries",
+        "bidsv1.11.2": "desc-censoring_timeseries"
     },
     "ICA components img": {
         "orig": "ica_components",
-        "bidsv1.5.0": "desc-ICA_components"
+        "bidsv1.5.0": "desc-ICA_components",
+        "bidsv1.11.2": "model-tedana_param-components_boldmap"
     },
     "ICA orthogonalized components img": {
         "orig": "ica_orth_components",
-        "bidsv1.5.0": "desc-ICAOrth_components"
+        "bidsv1.5.0": "desc-ICAOrth_components",
+        "bidsv1.11.2": "model-tedana_param-components_desc-orth_boldmap"
     },
     "z-scored PCA components img": {
         "orig": "pca_components",
-        "bidsv1.5.0": "desc-PCA_stat-z_components"
+        "bidsv1.5.0": "desc-PCA_stat-z_components",
+        "bidsv1.11.2": "model-tedana+PCA_param-components_stat-z_boldmap"
     },
     "z-scored ICA components img": {
         "orig": "betas_OC",
-        "bidsv1.5.0": "desc-ICA_stat-z_components"
+        "bidsv1.5.0": "desc-ICA_stat-z_components",
+        "bidsv1.11.2": "model-tedana_param-components_stat-z_boldmap"
     },
     "ICA accepted components img": {
         "orig": "betas_hik_OC",
-        "bidsv1.5.0": "desc-ICAAccepted_components"
+        "bidsv1.5.0": "desc-ICAAccepted_components",
+        "bidsv1.11.2": "model-tedana_param-components_desc-accepted_boldmap"
     },
     "z-scored ICA accepted components img": {
         "orig": "feats_OC2",
-        "bidsv1.5.0": "desc-ICAAccepted_stat-z_components"
+        "bidsv1.5.0": "desc-ICAAccepted_stat-z_components",
+        "bidsv1.11.2": "model-tedana_param-components_stat-z_desc-accepted_boldmap"
     },
     "denoised ts img": {
         "orig": "dn_ts_OC",
-        "bidsv1.5.0": "desc-denoised_bold"
+        "bidsv1.5.0": "desc-denoised_bold",
+        "bidsv1.11.2": "desc-denoised_bold"
     },
     "high kappa ts img": {
         "orig": "hik_ts_OC",
-        "bidsv1.5.0": "desc-optcomAccepted_bold"
+        "bidsv1.5.0": "desc-optcomAccepted_bold",
+        "bidsv1.11.2": "desc-optcom+accepted_bold"
     },
     "low kappa ts img": {
         "orig": "lowk_ts_OC",
-        "bidsv1.5.0": "desc-optcomRejected_bold"
+        "bidsv1.5.0": "desc-optcomRejected_bold",
+        "bidsv1.11.2": "desc-optcom+rejected_bold"
     },
     "limited t2star img": {
         "orig": "t2sv",
-        "bidsv1.5.0": "desc-limited_T2starmap"
+        "bidsv1.5.0": "desc-limited_T2starmap",
+        "bidsv1.11.2": "desc-limited_T2starmap"
     },
     "limited s0 img": {
         "orig": "s0v",
-        "bidsv1.5.0": "desc-limited_S0map"
+        "bidsv1.5.0": "desc-limited_S0map",
+        "bidsv1.11.2": "desc-limited_S0map"
     },
     "whitened img": {
         "orig": "ts_OC_whitened",
-        "bidsv1.5.0": "desc-optcom_whitened_bold"
+        "bidsv1.5.0": "desc-optcom_whitened_bold",
+        "bidsv1.11.2": "desc-optcom+whitened_bold"
     },
     "echo weight PCA map split img": {
         "orig": "e{echo}_PCA_comp",
-        "bidsv1.5.0": "echo-{echo}_desc-PCA_components"
+        "bidsv1.5.0": "echo-{echo}_desc-PCA_components",
+        "bidsv1.11.2": "echo-{echo}_model-tedana+PCA_param-components_boldmap"
     },
     "echo T2 PCA split img": {
         "orig": "e{echo}_PCA_T2",
-        "bidsv1.5.0": "echo-{echo}_desc-PCAT2ModelPredictions_components"
+        "bidsv1.5.0": "echo-{echo}_desc-PCAT2ModelPredictions_components",
+        "bidsv1.11.2": "echo-{echo}_model-tedana+PCA_param-components_desc-T2ModelPredictions_boldmap"
     },
     "echo S0 PCA split img": {
         "orig": "e{echo}_PCA_S0",
-        "bidsv1.5.0": "echo-{echo}_desc-PCAS0ModelPredictions_components"
+        "bidsv1.5.0": "echo-{echo}_desc-PCAS0ModelPredictions_components",
+        "bidsv1.11.2": "echo-{echo}_model-tedana+PCA_param-components_desc-S0ModelPredictions_boldmap"
     },
     "PCA component weights img": {
         "orig": "pca_weights",
-        "bidsv1.5.0": "desc-PCAAveragingWeights_components"
+        "bidsv1.5.0": "desc-PCAAveragingWeights_components",
+        "bidsv1.11.2": "model-tedana+PCA_param-components_desc-averagingWeights_boldmap"
     },
     "PCA component F-T2 img": {
         "orig": "pca_FT2",
-        "bidsv1.5.0": "desc-PCAT2_stat-F_statmap"
+        "bidsv1.5.0": "desc-PCAT2_stat-F_statmap",
+        "bidsv1.11.2": "model-tedana+PCA_stat-F_desc-T2_boldmap"
     },
     "PCA component F-S0 img": {
         "orig": "pca_FS0",
-        "bidsv1.5.0": "desc-PCAS0_stat-F_statmap"
-    },
-    "PCA reduced img": {
-        "orig": "oc_reduced",
-        "bidsv1.5.0": "desc-optcomPCAReduced_bold"
+        "bidsv1.5.0": "desc-PCAS0_stat-F_statmap",
+        "bidsv1.11.2": "model-tedana+PCA_stat-F_desc-S0_boldmap"
     },
     "echo weight ICA map split img": {
         "orig": "e{echo}_ICA_comp",
-        "bidsv1.5.0": "echo-{echo}_desc-ICA_components"
+        "bidsv1.5.0": "echo-{echo}_desc-ICA_components",
+        "bidsv1.11.2": "echo-{echo}_model-tedana_param-components_boldmap"
     },
     "echo T2 ICA split img": {
         "orig": "e{echo}_ICA_T2",
-        "bidsv1.5.0": "echo-{echo}_desc-ICAT2ModelPredictions_components"
+        "bidsv1.5.0": "echo-{echo}_desc-ICAT2ModelPredictions_components",
+        "bidsv1.11.2": "echo-{echo}_model-tedana_param-components_desc-T2ModelPredictions_boldmap"
     },
     "echo S0 ICA split img": {
         "orig": "e{echo}_ICA_S0",
-        "bidsv1.5.0": "echo-{echo}_desc-ICAS0ModelPredictions_components"
+        "bidsv1.5.0": "echo-{echo}_desc-ICAS0ModelPredictions_components",
+        "bidsv1.11.2": "echo-{echo}_model-tedana_param-components_desc-S0ModelPredictions_boldmap"
     },
     "ICA component weights img": {
         "orig": "ica_weights",
-        "bidsv1.5.0": "desc-ICAAveragingWeights_components"
+        "bidsv1.5.0": "desc-ICAAveragingWeights_components",
+        "bidsv1.11.2": "model-tedana_param-components_desc-averagingWeights_boldmap"
     },
     "ICA component F-T2 img": {
         "orig": "ica_FT2",
-        "bidsv1.5.0": "desc-ICAT2_stat-F_statmap"
+        "bidsv1.5.0": "desc-ICAT2_stat-F_statmap",
+        "bidsv1.11.2": "model-tedana_stat-F_desc-T2_boldmap"
     },
     "ICA component F-S0 img": {
         "orig": "ica_FS0",
-        "bidsv1.5.0": "desc-ICAS0_stat-F_statmap"
+        "bidsv1.5.0": "desc-ICAS0_stat-F_statmap",
+        "bidsv1.11.2": "model-tedana_stat-F_desc-S0_boldmap"
     },
     "high kappa ts split img": {
         "orig": "hik_ts_e{echo}",
-        "bidsv1.5.0": "echo-{echo}_desc-Accepted_bold"
+        "bidsv1.5.0": "echo-{echo}_desc-Accepted_bold",
+        "bidsv1.11.2": "echo-{echo}_desc-accepted_bold"
     },
     "low kappa ts split img": {
         "orig": "lowk_ts_e{echo}",
-        "bidsv1.5.0": "echo-{echo}_desc-Rejected_bold"
+        "bidsv1.5.0": "echo-{echo}_desc-Rejected_bold",
+        "bidsv1.11.2": "echo-{echo}_desc-rejected_bold"
     },
     "denoised ts split img": {
         "orig": "dn_ts_e{echo}",
-        "bidsv1.5.0": "echo-{echo}_desc-Denoised_bold"
+        "bidsv1.5.0": "echo-{echo}_desc-Denoised_bold",
+        "bidsv1.11.2": "echo-{echo}_desc-denoised_bold"
     },
     "gs img": {
         "orig": "T1gs",
-        "bidsv1.5.0": "desc-globalSignal_map"
+        "bidsv1.5.0": "desc-globalSignal_map",
+        "bidsv1.11.2": "desc-globalSignal_map"
     },
     "has gs combined img": {
         "orig": "tsoc_orig",
-        "bidsv1.5.0": "desc-optcomWithGlobalSignal_bold"
+        "bidsv1.5.0": "desc-optcomWithGlobalSignal_bold",
+        "bidsv1.11.2": "desc-optcom+globalSignal_bold"
     },
     "removed gs combined img": {
         "orig": "tsoc_nogs",
-        "bidsv1.5.0": "desc-optcomNoGlobalSignal_bold"
+        "bidsv1.5.0": "desc-optcomNoGlobalSignal_bold",
+        "bidsv1.11.2": "desc-optcom+noGlobalSignal_bold"
     },
     "t1 like img": {
         "orig": "sphis_hik",
-        "bidsv1.5.0": "desc-T1likeEffect_min"
+        "bidsv1.5.0": "desc-T1likeEffect_min",
+        "bidsv1.11.2": "desc-T1likeEffect_min"
     },
     "ICA accepted mir denoised img": {
         "orig": "hik_ts_OC_MIR",
-        "bidsv1.5.0": "desc-optcomAcceptedMIRDenoised_bold"
+        "bidsv1.5.0": "desc-optcomAcceptedMIRDenoised_bold",
+        "bidsv1.11.2": "desc-optcom+accepted+MIRDenoised_bold"
     },
     "mir denoised img": {
         "orig": "dn_ts_OC_MIR",
-        "bidsv1.5.0": "desc-optcomMIRDenoised_bold"
+        "bidsv1.5.0": "desc-optcomMIRDenoised_bold",
+        "bidsv1.11.2": "desc-optcom+MIRDenoised_bold"
     },
     "ICA accepted mir component weights img": {
         "orig": "betas_hik_OC_MIR",
-        "bidsv1.5.0": "desc-ICAAcceptedMIRDenoised_components"
+        "bidsv1.5.0": "desc-ICAAcceptedMIRDenoised_components",
+        "bidsv1.11.2": "model-tedana_param-components_desc-accepted+MIRDenoised_boldmap"
     },
     "data description json": {
         "orig": "dataset_description",
-        "bidsv1.5.0": "dataset_description"
+        "bidsv1.5.0": "dataset_description",
+        "bidsv1.11.2": {
+            "name": "dataset_description",
+            "prefix": false
+        }
     },
     "PCA decomposition json": {
         "orig": "pca_decomposition",
-        "bidsv1.5.0": "desc-PCA_decomposition"
+        "bidsv1.5.0": "desc-PCA_decomposition",
+        "bidsv1.11.2": "model-tedana+PCA_decomposition"
     },
     "PCA metrics json": {
         "orig": "pca_metrics",
-        "bidsv1.5.0": "desc-PCA_metrics"
+        "bidsv1.5.0": "desc-PCA_metrics",
+        "bidsv1.11.2": "model-tedana+PCA_metrics"
     },
     "PCA cross component metrics json": {
         "orig": "pca_cross_component_metrics",
-        "bidsv1.5.0": "desc-PCACrossComponent_metrics"
+        "bidsv1.5.0": "desc-PCACrossComponent_metrics",
+        "bidsv1.11.2": "model-tedana+PCA_desc-crossComponent_metrics"
     },
     "ICA decomposition json": {
         "orig": "ica_decomposition",
-        "bidsv1.5.0": "desc-ICA_decomposition"
+        "bidsv1.5.0": "desc-ICA_decomposition",
+        "bidsv1.11.2": "model-tedana_decomposition"
     },
     "ICA metrics json": {
         "orig": "ica_metrics",
-        "bidsv1.5.0": "desc-tedana_metrics"
+        "bidsv1.5.0": "desc-tedana_metrics",
+        "bidsv1.11.2": "model-tedana_metrics"
     },
     "PCA mixing tsv": {
         "orig": "pca_mixing",
-        "bidsv1.5.0": "desc-PCA_mixing"
+        "bidsv1.5.0": "desc-PCA_mixing",
+        "bidsv1.11.2": "model-tedana+PCA_param-mixing_timeseries"
     },
     "PCA metrics tsv": {
         "orig": "pca_metrics",
-        "bidsv1.5.0": "desc-PCA_metrics"
+        "bidsv1.5.0": "desc-PCA_metrics",
+        "bidsv1.11.2": "model-tedana+PCA_metrics"
     },
     "ICA mixing tsv": {
         "orig": "ica_mixing",
-        "bidsv1.5.0": "desc-ICA_mixing"
+        "bidsv1.5.0": "desc-ICA_mixing",
+        "bidsv1.11.2": "model-tedana_param-mixing_timeseries"
     },
     "ICA metrics tsv": {
         "orig": "ica_metrics",
-        "bidsv1.5.0": "desc-tedana_metrics"
+        "bidsv1.5.0": "desc-tedana_metrics",
+        "bidsv1.11.2": "model-tedana_metrics"
     },
     "ICA cross component metrics json": {
         "orig": "ica_cross_component_metrics",
-        "bidsv1.5.0": "desc-ICACrossComponent_metrics"
+        "bidsv1.5.0": "desc-ICACrossComponent_metrics",
+        "bidsv1.11.2": "model-tedana_desc-crossComponent_metrics"
     },
     "ICA status table tsv": {
         "orig": "ica_status_table",
-        "bidsv1.5.0": "desc-ICA_status_table"
+        "bidsv1.5.0": "desc-ICA_status_table",
+        "bidsv1.11.2": "model-tedana_statustable"
     },
     "ICA decision tree json": {
         "orig": "ica_decision_tree",
-        "bidsv1.5.0": "desc-ICA_decision_tree"
+        "bidsv1.5.0": "desc-ICA_decision_tree",
+        "bidsv1.11.2": "model-tedana_tree"
     },
     "ICA MIR mixing tsv": {
         "orig": "ica_mir_mixing",
-        "bidsv1.5.0": "desc-ICAMIRDenoised_mixing"
+        "bidsv1.5.0": "desc-ICAMIRDenoised_mixing",
+        "bidsv1.11.2": "model-tedana_param-mixing_desc-MIRDenoised_timeseries"
     },
     "ICA orthogonalized mixing tsv": {
         "orig": "ica_orth_mixing",
-        "bidsv1.5.0": "desc-ICAOrth_mixing"
+        "bidsv1.5.0": "desc-ICAOrth_mixing",
+        "bidsv1.11.2": "model-tedana_param-mixing_desc-orth_timeseries"
     },
     "PCA varexp img": {
         "orig": "pca_varexp",
-        "bidsv1.5.0": "desc-PCA_stat-varexp_statmap"
+        "bidsv1.5.0": "desc-PCA_stat-varexp_statmap",
+        "bidsv1.11.2": "model-tedana+PCA_stat-varexp_boldmap"
     },
     "ICA varexp img": {
         "orig": "ica_varexp",
-        "bidsv1.5.0": "desc-ICA_stat-varexp_statmap"
+        "bidsv1.5.0": "desc-ICA_stat-varexp_statmap",
+        "bidsv1.11.2": "model-tedana_stat-varexp_boldmap"
     },
     "ICA accepted varexp img": {
         "orig": "ica_accepted_varexp",
-        "bidsv1.5.0": "desc-ICAAccepted_stat-varexp_statmap"
+        "bidsv1.5.0": "desc-ICAAccepted_stat-varexp_statmap",
+        "bidsv1.11.2": "model-tedana_stat-varexp_desc-accepted_boldmap"
     },
     "ICA rejected varexp img": {
         "orig": "ica_rejected_varexp",
-        "bidsv1.5.0": "desc-ICARejected_stat-varexp_statmap"
+        "bidsv1.5.0": "desc-ICARejected_stat-varexp_statmap",
+        "bidsv1.11.2": "model-tedana_stat-varexp_desc-rejected_boldmap"
     },
     "ICA unmodeled varexp img": {
         "orig": "ica_unmodeled_varexp",
-        "bidsv1.5.0": "desc-ICAUnmodeled_stat-varexp_statmap"
+        "bidsv1.5.0": "desc-ICAUnmodeled_stat-varexp_statmap",
+        "bidsv1.11.2": "model-tedana_stat-varexp_desc-unmodeled_boldmap"
     },
     "decay metrics json": {
         "orig": "decay_metrics",
-        "bidsv1.5.0": "desc-decay_metrics"
+        "bidsv1.5.0": "desc-decay_metrics",
+        "bidsv1.11.2": "desc-decay_metrics"
     },
     "registry json": {
         "orig": "registry",
-        "bidsv1.5.0": "desc-tedana_registry"
+        "bidsv1.5.0": "desc-tedana_registry",
+        "bidsv1.11.2": "desc-tedana_registry"
+    },
+    "report html": {
+        "orig": "tedana_report",
+        "bidsv1.5.0": "tedana_report",
+        "bidsv1.11.2": "report"
+    },
+    "boilerplate txt": {
+        "orig": "report",
+        "bidsv1.5.0": "report",
+        "bidsv1.11.2": "boilerplate"
+    },
+    "references bib": {
+        "orig": "references",
+        "bidsv1.5.0": "references",
+        "bidsv1.11.2": "references"
+    },
+    "Rica launcher py": {
+        "orig": {
+            "name": "open_rica_report",
+            "prefix": false
+        },
+        "bidsv1.5.0": {
+            "name": "open_rica_report",
+            "prefix": false
+        },
+        "bidsv1.11.2": {
+            "name": "scripts/open_rica_report",
+            "prefix": false
+        }
+    },
+    "adaptive mask svg": {
+        "orig": "figures/adaptive_mask",
+        "bidsv1.5.0": "figures/adaptive_mask",
+        "bidsv1.11.2": "figures/desc-adaptiveGoodSignal_mask"
+    },
+    "t2star svg": {
+        "orig": "figures/t2star_brain",
+        "bidsv1.5.0": "figures/t2star_brain",
+        "bidsv1.11.2": "figures/T2starmap"
+    },
+    "t2star histogram svg": {
+        "orig": "figures/t2star_histogram",
+        "bidsv1.5.0": "figures/t2star_histogram",
+        "bidsv1.11.2": "figures/desc-histogram_T2starmap"
+    },
+    "s0 svg": {
+        "orig": "figures/s0_brain",
+        "bidsv1.5.0": "figures/s0_brain",
+        "bidsv1.11.2": "figures/S0map"
+    },
+    "s0 histogram svg": {
+        "orig": "figures/s0_histogram",
+        "bidsv1.5.0": "figures/s0_histogram",
+        "bidsv1.11.2": "figures/desc-histogram_S0map"
+    },
+    "t2star variance svg": {
+        "orig": "figures/stat-variance_desc-t2star_statmap",
+        "bidsv1.5.0": "figures/stat-variance_desc-t2star_statmap",
+        "bidsv1.11.2": "figures/stat-variance_T2starmap"
+    },
+    "s0 variance svg": {
+        "orig": "figures/stat-variance_desc-s0_statmap",
+        "bidsv1.5.0": "figures/stat-variance_desc-s0_statmap",
+        "bidsv1.11.2": "figures/stat-variance_S0map"
+    },
+    "t2star-s0 covariance svg": {
+        "orig": "figures/stat-covariance_desc-t2star+s0_statmap",
+        "bidsv1.5.0": "figures/stat-covariance_desc-t2star+s0_statmap",
+        "bidsv1.11.2": "figures/stat-covariance_desc-t2star+s0_boldmap"
+    },
+    "rmse svg": {
+        "orig": "figures/rmse_brain",
+        "bidsv1.5.0": "figures/rmse_brain",
+        "bidsv1.11.2": "figures/stat-rmse_desc-decay_boldmap"
+    },
+    "rmse timeseries svg": {
+        "orig": "figures/rmse_timeseries",
+        "bidsv1.5.0": "figures/rmse_timeseries",
+        "bidsv1.11.2": "figures/stat-rmse_desc-decay_timeseries"
+    },
+    "combined carpet svg": {
+        "orig": "figures/carpet_optcom",
+        "bidsv1.5.0": "figures/carpet_optcom",
+        "bidsv1.11.2": "figures/desc-optcom_bold"
+    },
+    "denoised carpet svg": {
+        "orig": "figures/carpet_denoised",
+        "bidsv1.5.0": "figures/carpet_denoised",
+        "bidsv1.11.2": "figures/desc-denoised_bold"
+    },
+    "high kappa carpet svg": {
+        "orig": "figures/carpet_accepted",
+        "bidsv1.5.0": "figures/carpet_accepted",
+        "bidsv1.11.2": "figures/desc-optcom+accepted_bold"
+    },
+    "low kappa carpet svg": {
+        "orig": "figures/carpet_rejected",
+        "bidsv1.5.0": "figures/carpet_rejected",
+        "bidsv1.11.2": "figures/desc-optcom+rejected_bold"
+    },
+    "has gs combined carpet svg": {
+        "orig": "figures/carpet_optcom_nogsr",
+        "bidsv1.5.0": "figures/carpet_optcom_nogsr",
+        "bidsv1.11.2": "figures/desc-optcom+globalSignal_bold"
+    },
+    "mir denoised carpet svg": {
+        "orig": "figures/carpet_denoised_mir",
+        "bidsv1.5.0": "figures/carpet_denoised_mir",
+        "bidsv1.11.2": "figures/desc-optcom+MIRDenoised_bold"
+    },
+    "ICA accepted mir denoised carpet svg": {
+        "orig": "figures/carpet_accepted_mir",
+        "bidsv1.5.0": "figures/carpet_accepted_mir",
+        "bidsv1.11.2": "figures/desc-optcom+accepted+MIRDenoised_bold"
+    },
+    "ICA component png": {
+        "orig": "figures/comp_{comp}",
+        "bidsv1.5.0": "figures/comp_{comp}",
+        "bidsv1.11.2": "figures/model-tedana_param-components_item-{comp}_boldmap"
+    },
+    "PCA criteria svg": {
+        "orig": "figures/pca_criteria",
+        "bidsv1.5.0": "figures/pca_criteria",
+        "bidsv1.11.2": "figures/model-tedana+PCA_desc-criteria_metrics"
+    },
+    "PCA variance explained svg": {
+        "orig": "figures/pca_variance_explained",
+        "bidsv1.5.0": "figures/pca_variance_explained",
+        "bidsv1.11.2": "figures/model-tedana+PCA_desc-varexp_metrics"
+    },
+    "PCA varexp svg": {
+        "orig": "figures/desc-PCA_stat-varexp_statmap",
+        "bidsv1.5.0": "figures/desc-PCA_stat-varexp_statmap",
+        "bidsv1.11.2": "figures/model-tedana+PCA_stat-varexp_boldmap"
+    },
+    "ICA varexp svg": {
+        "orig": "figures/desc-ICA_stat-varexp_statmap",
+        "bidsv1.5.0": "figures/desc-ICA_stat-varexp_statmap",
+        "bidsv1.11.2": "figures/model-tedana_stat-varexp_boldmap"
+    },
+    "ICA accepted varexp svg": {
+        "orig": "figures/desc-ICAAccepted_stat-varexp_statmap",
+        "bidsv1.5.0": "figures/desc-ICAAccepted_stat-varexp_statmap",
+        "bidsv1.11.2": "figures/model-tedana_stat-varexp_desc-accepted_boldmap"
+    },
+    "ICA rejected varexp svg": {
+        "orig": "figures/desc-ICARejected_stat-varexp_statmap",
+        "bidsv1.5.0": "figures/desc-ICARejected_stat-varexp_statmap",
+        "bidsv1.11.2": "figures/model-tedana_stat-varexp_desc-rejected_boldmap"
+    },
+    "ICA unmodeled varexp svg": {
+        "orig": "figures/desc-ICAUnmodeled_stat-varexp_statmap",
+        "bidsv1.5.0": "figures/desc-ICAUnmodeled_stat-varexp_statmap",
+        "bidsv1.11.2": "figures/model-tedana_stat-varexp_desc-unmodeled_boldmap"
+    },
+    "gs svg": {
+        "orig": "figures/gsr_boldmap",
+        "bidsv1.5.0": "figures/gsr_boldmap",
+        "bidsv1.11.2": "figures/desc-globalSignal_map"
+    },
+    "t1 like svg": {
+        "orig": "figures/mir_boldmap",
+        "bidsv1.5.0": "figures/mir_boldmap",
+        "bidsv1.11.2": "figures/desc-T1likeEffect_min"
+    },
+    "external regressors svg": {
+        "orig": "figures/external_regressors_timeseries",
+        "bidsv1.5.0": "figures/external_regressors_timeseries",
+        "bidsv1.11.2": "figures/desc-externalRegressors_timeseries"
+    },
+    "external regressor correlations svg": {
+        "orig": "figures/confound_correlations",
+        "bidsv1.5.0": "figures/confound_correlations",
+        "bidsv1.11.2": "figures/model-tedana_desc-externalRegressorCorrelations_metrics"
     }
 }

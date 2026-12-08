@@ -439,7 +439,7 @@ class TestT2smap:
             "desc-adaptiveGoodSignal_mask.nii.gz",
             "T2starmap.nii.gz",
             "S0map.nii.gz",
-            "desc-rmse_statmap.nii.gz",
+            "stat-rmse_desc-decay_boldmap.nii.gz",
         ):
             orig = nb.load(op.join(out_dirs["orig"], fname)).get_fdata()
             spiked = nb.load(op.join(out_dirs["spiked"], fname)).get_fdata()
