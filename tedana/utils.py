@@ -775,6 +775,95 @@ def create_legendre_polynomial_basis_set(n_vols: int, dtrank: int) -> npt.NDArra
     return legendre_arr
 
 
+def get_detrend_order(detrend, n_vols, tr):
+    """Resolve a requested detrending order into an integer.
+
+    Parameters
+    ----------
+    detrend : :obj:`int`, "auto", or None
+        Highest Legendre polynomial order to remove.
+        "auto" uses AFNI's rule, ``1 + floor(duration / 150 s)``.
+        None or 0 means no detrending beyond removing the mean.
+    n_vols : :obj:`int`
+        Number of volumes.
+    tr : :obj:`float`
+        Repetition time, in seconds.
+
+    Returns
+    -------
+    order : :obj:`int`
+        Highest Legendre polynomial order to remove. 0 means no detrending.
+    """
+    if detrend is None:
+        return 0
+
+    if detrend == "auto":
+        return get_legendre_dtrank(n_vols, tr) - 1
+
+    order = int(detrend)
+    if order < 0:
+        raise ValueError(f"Detrending order must be non-negative, not {order}.")
+
+    return order
+
+
+def detrend_legendre(data, order, sample_mask=None):
+    """Remove Legendre polynomial trends from time series, keeping each series' mean.
+
+    Polynomials of orders 0 through ``order`` are fit jointly to each time series,
+    the fitted values are subtracted, and the series' mean is added back.
+    The result, minus its mean, is orthogonal to every polynomial in the basis,
+    so any time series built as a linear combination of the detrended rows
+    (for example, PCA or ICA component time series) is orthogonal to the basis as well.
+
+    Parameters
+    ----------
+    data : (S x T) array_like
+        Time series, with time in the last dimension.
+        With ``sample_mask``, the retained volumes only.
+    order : :obj:`int`
+        Highest Legendre polynomial order to remove. Must be at least 1.
+    sample_mask : (T_full,) array_like of bool or None, optional
+        Temporal censoring mask (True = retained) over the full time series.
+        The polynomials span every volume, so they keep their shape over time,
+        but they are fit to the retained volumes only. Default is None.
+
+    Returns
+    -------
+    detrended : (S x T) :obj:`numpy.ndarray`
+        Detrended time series, with the original means.
+    basis : (T_full x order + 1) :obj:`numpy.ndarray`
+        The Legendre polynomial basis, including the constant term, for every volume.
+    """
+    if order < 1:
+        raise ValueError(f"Detrending order must be at least 1, not {order}.")
+
+    data = np.asarray(data, dtype=float)
+    n_vols = data.shape[-1]
+    if sample_mask is None:
+        sample_mask = np.ones(n_vols, dtype=bool)
+
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    if sample_mask.sum() != n_vols:
+        raise ValueError(
+            f"The sample mask retains {sample_mask.sum()} volumes, but the data have {n_vols}."
+        )
+
+    if n_vols <= order + 1:
+        raise ValueError(
+            f"Cannot remove Legendre polynomials up to order {order} from "
+            f"{n_vols} time points."
+        )
+
+    basis = create_legendre_polynomial_basis_set(sample_mask.size, dtrank=order + 1)
+    retained_basis = basis[sample_mask]
+    betas = np.linalg.lstsq(retained_basis, data.T, rcond=None)[0]
+    detrended = data - np.dot(retained_basis, betas).T
+    detrended += data.mean(axis=-1, keepdims=True)
+
+    return detrended, basis
+
+
 def cross_correlation(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Compute Pearson correlation between each column of a and each column of b.
 

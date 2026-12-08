@@ -13,19 +13,24 @@ from tedana.decomposition import ica
 from tedana.metrics.external import RegressError
 from tedana.selection.component_selector import ComponentSelector
 from tedana.tests.utils import make_test_output_dir
+from tedana.utils import create_legendre_polynomial_basis_set
 from tedana.workflows import tedana_workflow
 from tedana.workflows.ica_reclassify import ica_reclassify_workflow
 
 TES = [15.0, 30.0, 45.0]
 
 
-def _write_synthetic_data(tmp_path, n_vols=30):
-    """Write small three-echo data and a mask, and return their paths."""
+def _write_synthetic_data(tmp_path, n_vols=30, drift=0):
+    """Write small three-echo data and a mask, and return their paths.
+
+    ``drift`` adds a linear drift to S0 that grows along the first spatial axis.
+    """
     rng = np.random.default_rng(0)
     shape = (8, 8, 8)
     # S0 and T2* vary across voxels, because nilearn cannot plot nearly constant maps
     s0 = rng.uniform(800, 1200, size=(*shape, 1))
-    s0 = s0 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    trend = drift * np.linspace(0, 2, shape[0])[:, None, None, None] * np.linspace(-1, 1, n_vols)
+    s0 = s0 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)) + trend)
     r2s = 1 / rng.uniform(30, 50, size=(*shape, 1))
     r2s = r2s * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
     files = []
@@ -86,6 +91,52 @@ def test_tedana_workflow_restarts_without_bold(tmp_path, monkeypatch, maxrestart
     )
 
     assert seeds == list(range(42, 42 + maxrestart + 1))
+
+
+def test_tedana_workflow_saves_detrending_regressors(tmp_path, caplog):
+    """The regressors are saved only if used, and the components are orthogonal to them."""
+    files, mask_file = _write_synthetic_data(tmp_path, drift=0.05)
+    kwargs = {"mask": mask_file, "tedpca": 5, "maxrestart": 0, "no_reports": True}
+    columns = ["legendre_01", "legendre_02"]
+    basis = create_legendre_polynomial_basis_set(30, dtrank=3)[:, 1:]
+    beta_warning = "Detrending is a beta feature."
+
+    def run(name, retained=slice(None), **extra):
+        out_dir = tmp_path / name
+        caplog.clear()
+        tedana_workflow(files, TES, out_dir=str(out_dir), **kwargs, **extra)
+        confounds = pd.read_table(out_dir / "desc-confounds_timeseries.tsv")
+        mixing = pd.read_table(out_dir / "desc-ICA_mixing.tsv").to_numpy()[retained]
+        corrs = np.corrcoef(mixing.T, basis[retained].T)[:-2, -2:]
+        denoised = nb.load(out_dir / "desc-denoised_bold.nii.gz").get_fdata().reshape(-1, 30)
+        return confounds, np.abs(corrs).max(), denoised
+
+    confounds, max_corr, denoised = run("detrend", detrend=2)
+    assert caplog.text.count(beta_warning) == 1
+    assert [c for c in confounds.columns if c.startswith("legendre")] == columns
+    assert "rmse_median" in confounds.columns
+    np.testing.assert_allclose(confounds[columns], basis)
+    assert max_corr < 1e-4
+    # The drift is still in the denoised data
+    assert np.corrcoef(denoised.mean(axis=0), basis[:, 0])[0, 1] > 0.9
+
+    # With censoring, the regressors cover every volume, but are fit to the retained ones
+    retained = np.setdiff1d(np.arange(30), [3, 4, 20])
+    confounds, max_corr, _ = run("censored", retained=retained, detrend=2, exclude="3,4,20")
+    np.testing.assert_allclose(confounds[columns], basis)
+    assert max_corr < 1e-4
+
+    confounds, max_corr, _ = run("no_detrend")
+    assert beta_warning not in caplog.text
+    assert not any(c.startswith("legendre") for c in confounds.columns)
+    assert max_corr > 0.5
+
+    # Detrending is ignored if a mixing matrix is provided
+    mixing_file = str(tmp_path / "no_detrend" / "desc-ICA_mixing.tsv")
+    confounds, _, _ = run("mix", detrend=2, mixing_file=mixing_file)
+    assert beta_warning not in caplog.text
+    assert "Ignoring '--detrend'" in caplog.text
+    assert not any(c.startswith("legendre") for c in confounds.columns)
 
 
 def _censoring_reported(out_dir):

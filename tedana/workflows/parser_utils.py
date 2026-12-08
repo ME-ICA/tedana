@@ -86,6 +86,26 @@ def check_n_robust_runs_value(string, is_parser=True):
         return intarg
 
 
+def check_detrend_value(string, is_parser=True):
+    """Check detrend argument.
+
+    Check if argument is "auto" or a non-negative integer.
+    """
+    error = argparse.ArgumentTypeError if is_parser else ValueError
+    if string == "auto":
+        return string
+
+    try:
+        intarg = int(string)
+    except ValueError:
+        raise error(f"Argument to detrend must be 'auto' or a non-negative integer, not {string}.")
+
+    if intarg < 0:
+        raise error(f"Argument to detrend must be 'auto' or a non-negative integer, not {string}.")
+
+    return intarg
+
+
 def is_valid_file(parser, arg):
     """Check if argument is existing file."""
     if not op.isfile(arg) and arg is not None:

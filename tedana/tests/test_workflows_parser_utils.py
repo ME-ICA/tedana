@@ -8,6 +8,7 @@ import pytest
 
 from tedana.tests.utils import data_for_testing_info
 from tedana.workflows.parser_utils import (
+    check_detrend_value,
     check_tedpca_value,
     parse_manual_list_int,
     parse_manual_list_str,
@@ -49,6 +50,22 @@ def test_check_tedpca_value():
     assert check_tedpca_value(1, is_parser=False) == 1.0
     assert check_tedpca_value("1") == 1.0
     assert check_tedpca_value(52, is_parser=False) == 52
+
+
+def test_check_detrend_value():
+    """Test the check_detrend_value function."""
+    assert check_detrend_value("auto") == "auto"
+    assert check_detrend_value("0") == 0
+    assert check_detrend_value("3") == 3
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        check_detrend_value("linear")
+
+    with pytest.raises(argparse.ArgumentTypeError):
+        check_detrend_value("-1")
+
+    with pytest.raises(ValueError):
+        check_detrend_value("-1", is_parser=False)
 
 
 def test_parse_manual_list_int():

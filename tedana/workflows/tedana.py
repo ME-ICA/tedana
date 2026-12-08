@@ -38,6 +38,7 @@ from tedana.config import (
 )
 from tedana.selection.component_selector import ComponentSelector
 from tedana.workflows.parser_utils import (
+    check_detrend_value,
     check_n_robust_runs_value,
     check_tedpca_value,
     is_valid_file,
@@ -405,6 +406,25 @@ def _get_parser():
         default="",
     )
 
+    experimental_args = parser.add_argument_group("Experimental Features")
+    experimental_args.add_argument(
+        "--detrend",
+        dest="detrend",
+        metavar="ORDER",
+        type=check_detrend_value,
+        help=(
+            "Highest Legendre polynomial order to regress out of the optimally combined "
+            "data before PCA, keeping each voxel's mean. "
+            "'auto' uses 1 + floor(run duration in seconds / 150). "
+            "Component time series are then orthogonal to these trends, so the trends "
+            "are left in the denoised data rather than assigned to components. "
+            "The polynomials are saved to the confounds file for use in later analyses. "
+            "Ignored if --mix is provided. "
+            "Default is no detrending."
+        ),
+        default=None,
+    )
+
     performance_args = parser.add_argument_group("Performance Control")
     performance_args.add_argument(
         "--lowmem",
@@ -505,6 +525,7 @@ def tedana_workflow(
     fixed_seed=DEFAULT_SEED,
     maxit=DEFAULT_N_MAX_ITER,
     maxrestart=DEFAULT_N_MAX_RESTART,
+    detrend=None,
     tedort=False,
     gscontrol=None,
     no_reports=False,
@@ -643,6 +664,11 @@ def tedana_workflow(
     low_mem : :obj:`bool`, optional
         Enables low-memory processing, including the use of IncrementalPCA.
         May increase workflow duration. Default is False.
+    detrend : :obj:`int`, "auto", or None, optional
+        Highest Legendre polynomial order to regress out of the optimally combined
+        data before PCA, keeping each voxel's mean.
+        "auto" uses ``1 + floor(run duration in seconds / 150)``.
+        Ignored when ``mixing_file`` is provided. Default is None (no detrending).
     debug : :obj:`bool`, optional
         Whether to run in debugging mode or not. Default is False.
     t2smap : :obj:`str`, optional
@@ -912,8 +938,20 @@ def tedana_workflow(
                 mixing_file,
                 op.join(io_generator.out_dir, f"user_provided_{op.basename(mixing_file)}"),
             )
+
+        if detrend:
+            LGR.warning("Ignoring '--detrend' because a mixing matrix was provided with '--mix'.")
     elif mixing_file is not None:
         raise OSError("Argument '--mix' must be an existing file.")
+    elif detrend:
+        LGR.warning(
+            "Detrending is a beta feature. "
+            "Detrending is applied before PCA in a way that should retain the relationship "
+            "between echoes, but the reliability of this approach still needs to be evaluated "
+            "in practice. "
+            "Look at your results carefully and please share any successes or problems with "
+            "tedana developers."
+        )
 
     # Create an adaptive mask with at least 1 good echo, for denoising
     # (from retained volumes only when censoring)
@@ -1027,6 +1065,7 @@ def tedana_workflow(
             kdaw=10.0,
             rdaw=1.0,
             low_mem=low_mem,
+            detrend_order=utils.get_detrend_order(detrend, n_vols, img_t_r),
             sample_mask=fit_sample_mask,
         )
         if verbose:
