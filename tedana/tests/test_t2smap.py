@@ -372,8 +372,7 @@ class TestT2smap:
         # The optimally combined data keep every post-dummy volume
         assert nb.load(op.join(out_dir, "desc-optcom_bold.nii.gz")).shape[3] == n_vols
 
-        # Excluding only dummy scans, or nothing, writes no censoring files.
-        # "0:0" is what fMRIPrep passes when it finds no non-steady-state volumes.
+        # Excluding only dummy scans, or nothing, writes no censoring files
         for i_run, exclude in enumerate((None, "0", "0:0")):
             out_dir = str(tmp_path / f"uncensored_{i_run}")
             workflows.t2smap_workflow(

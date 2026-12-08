@@ -705,7 +705,7 @@ def test_parse_volume_indices_empty_and_whitespace():
 
 
 def test_parse_volume_indices_empty_range():
-    """Empty ranges select nothing, so '0:N' works for N == 0 (e.g., from fMRIPrep)."""
+    """Empty ranges select nothing."""
     assert utils.parse_volume_indices("0:0") == []
     assert utils.parse_volume_indices("4:4") == []
     assert utils.parse_volume_indices("4:4,7") == [7]
