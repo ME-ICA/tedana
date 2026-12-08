@@ -390,7 +390,7 @@ def test_tedana_workflow_gscontrol_censoring():
         out_dirs[f"{label}_reclassify"] = reclassify_dir
 
     # The spikes change the global signal at the censored volumes, but not elsewhere
-    metrics_table = pd.read_table(out_dirs["original"] / "desc-tedana_metrics.tsv")
+    metrics_table = pd.read_table(out_dirs["original"] / "model-tedana_metrics.tsv")
     assert "accepted" in set(metrics_table["classification"])
     for column in ("global_signal", "mir_global_signal"):
         original, spiked = (
@@ -403,10 +403,10 @@ def test_tedana_workflow_gscontrol_censoring():
 
     for suffix in ("", "_reclassify"):
         for name in (
-            "desc-optcomNoGlobalSignal_bold.nii.gz",
+            "desc-optcom+noGlobalSignal_bold.nii.gz",
             "desc-denoised_bold.nii.gz",
             "desc-T1likeEffect_min.nii.gz",
-            "desc-optcomMIRDenoised_bold.nii.gz",
+            "desc-optcom+MIRDenoised_bold.nii.gz",
         ):
             original, spiked = (
                 nb.load(out_dirs[f"{label}{suffix}"] / name).get_fdata()
@@ -425,12 +425,20 @@ def test_tedana_workflow_gscontrol_censoring():
                 err_msg=f"{name}{suffix}",
             )
 
-    for name in ("gsr_boldmap.svg", "mir_boldmap.svg", "carpet_optcom_nogsr.svg"):
+    for name in (
+        "desc-globalSignal_map.svg",
+        "desc-T1likeEffect_min.svg",
+        "desc-optcom+globalSignal_bold.svg",
+    ):
         assert (out_dirs["original"] / "figures" / name).exists()
 
-    for name in ("carpet_optcom_nogsr.svg", "carpet_denoised_mir.svg", "carpet_accepted_mir.svg"):
+    for name in (
+        "desc-optcom+globalSignal_bold.svg",
+        "desc-optcom+MIRDenoised_bold.svg",
+        "desc-optcom+accepted+MIRDenoised_bold.svg",
+    ):
         assert "volumes censored" in (out_dirs["original"] / "figures" / name).read_text()
 
-    report = (out_dirs["original"] / "report.txt").read_text()
+    report = (out_dirs["original"] / "boilerplate.txt").read_text()
     assert "The global signal regression was fit to the retained volumes" in report
     assert "The minimum image regression was fit to the retained volumes" in report
