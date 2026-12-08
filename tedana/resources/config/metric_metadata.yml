@@ -1,0 +1,214 @@
+# Metadata for the columns of the component tables (e.g., desc-tedana_metrics.tsv).
+# Each top-level key is a column name, and its value is written to the table's JSON sidecar.
+# Metadata are only written for columns that are present in the table, in the order below,
+# except for Component, which is always written, and is written last.
+#
+# Columns for external regressor correlations are named after the user's regressors,
+# so their metadata are built in tedana.metrics.collect.get_metadata instead.
+
+kappa:
+  LongName: Kappa
+  Description: >-
+    A pseudo-F-statistic indicating TE-dependence of the component. This metric is calculated by
+    computing fit to the TE-dependence model at each voxel, and then performing a weighted average
+    based on the voxel-wise weights of the component.
+  Units: arbitrary
+
+rho:
+  LongName: Rho
+  Description: >-
+    A pseudo-F-statistic indicating TE-independence of the component. This metric is calculated by
+    computing fit to the TE-independence model at each voxel, and then performing a weighted average
+    based on the voxel-wise weights of the component.
+  Units: arbitrary
+
+variance explained:
+  LongName: Variance explained
+  Description: >-
+    The square of the parameter estimates from the regression of the mean-centered, but not z-scored,
+    optimally combined data against the component time series, divided by the sum of the squares
+    of the parameter estimates. This metric reflects relative participation in the fitted model,
+    not unique or marginal explanatory power. On a scale from 0 to 100.
+  Units: percent
+
+normalized variance explained:
+  LongName: Normalized variance explained
+  Description: >-
+    'Normalized' variance explained by each component in the ICA weights maps. This is calculated
+    by z-scoring the mixing matrix and optimally combined data over time, then fitting a GLM to calculate
+    voxel-wise parameter estimates for each component. These parameter estimates are then cropped
+    to values between -0.999 and 0.999, and then the Fisher's z-transform is applied to the parameter
+    estimates. This is then used to calculate the variance explained for each component. On a scale
+    from 0 to 100.
+  Units: percent
+
+marginal R-squared:
+  LongName: Marginal R-squared
+  Description: >-
+    Marginal R-squared for each component in the optimally combined data. This is equivalent to the
+    variance explained by each component without controlling for other components. Mathematically,
+    it is equivalent to 100 * the squared correlation between the component time series and the data,
+    averaged over voxels. On a scale from 0 to 100.
+  Units: percent
+
+partial R-squared:
+  LongName: Partial R-squared
+  Description: >-
+    Partial R-squared for each component in the optimally combined data. This is equivalent to the
+    variance explained by each component after regressing the other components out of the data *and*
+    the component itself. It is a conditional effect size. On a scale from 0 to 100.
+  Units: percent
+
+semi-partial R-squared:
+  LongName: Semi-partial R-squared
+  Description: >-
+    Semi-partial R-squared for each component in the optimally combined data. This is equivalent
+    to the variance explained by each component after regressing out the other components from the
+    target component. It indicates the incremental increase in R-squared when adding the target component
+    to the model. On a scale from 0 to 100.
+  Units: percent
+
+countsigFT2:
+  LongName: T2 model F-statistic map significant voxel count
+  Description: >-
+    Number of significant voxels from the cluster-extent thresholded T2 model F-statistic map for
+    each component.
+  Units: voxel
+
+countsigFS0:
+  LongName: S0 model F-statistic map significant voxel count
+  Description: >-
+    Number of significant voxels from the cluster-extent thresholded S0 model F-statistic map for
+    each component.
+  Units: voxel
+
+dice_FT2:
+  LongName: T2 model beta map-F-statistic map Dice similarity index
+  Description: >-
+    Dice value of cluster-extent thresholded maps of T2-model betas and F-statistics.
+  Units: arbitrary
+
+dice_FS0:
+  LongName: S0 model beta map-F-statistic map Dice similarity index
+  Description: >-
+    Dice value of cluster-extent thresholded maps of S0-model betas and F-statistics.
+  Units: arbitrary
+
+countnoise:
+  LongName: Noise voxel count
+  Description: >-
+    Number of 'noise' voxels (voxels highly weighted for component, but not from clusters) from each
+    component.
+  Units: voxel
+
+signal-noise_t:
+  LongName: Signal > noise t-statistic
+  Description: >-
+    T-statistic for two-sample t-test of F-statistics from 'signal' voxels (voxels in clusters) against
+    'noise' voxels (voxels not in clusters) for T2 model.
+  Units: arbitrary
+
+signal-noise_p:
+  LongName: Signal > noise p-value
+  Description: >-
+    P-value for two-sample t-test of F-statistics from 'signal' voxels (voxels in clusters) against
+    'noise' voxels (voxels not in clusters) for T2 model.
+  Units: arbitrary
+
+d_table_score:
+  LongName: Decision table score
+  Description: >-
+    Summary score compiled from five metrics, with smaller values (i.e., higher ranks) indicating
+    more BOLD dependence and less noise.
+  Units: arbitrary
+
+kappa_rho_difference:
+  LongName: Kappa-rho difference
+  Description: Proportion of pseudo-F-statistics that is dominated by either kappa or rho.
+  Units: percent
+
+original_classification:
+  LongName: Original classification
+  Description: Classification from the original decision tree.
+  Levels:
+    accepted: A BOLD-like component included in denoised and high-Kappa data.
+    rejected: A non-BOLD component excluded from denoised and high-Kappa data.
+    ignored: >-
+      A low-variance component included in denoised, but excluded from high-Kappa data.
+
+classification:
+  LongName: Component classification
+  Description: Classification from the manual classification procedure.
+  Levels:
+    accepted: A BOLD-like component included in denoised and high-Kappa data.
+    rejected: A non-BOLD component excluded from denoised and high-Kappa data.
+    ignored: >-
+      A low-variance component included in denoised, but excluded from high-Kappa data.
+
+classification_tags:
+  LongName: Component classification tags
+  Description: >-
+    A single tag or a comma separated list of tags to describe why a component received its classification
+
+rationale:
+  LongName: Rationale for component classification
+  Description: >-
+    The reason for the original classification. This column label was replaced with classification_tags
+    in late 2022
+
+varex kappa ratio:
+  LongName: Kappa ratio
+  Description: >-
+    Ratio score calculated by dividing range of kappa values by range of variance explained values.
+  Units: arbitrary
+
+d_table_score_scrub:
+  LongName: Updated decision table score
+  Description: >-
+    Summary score compiled from five metrics and computed from a subset of components, with smaller
+    values (i.e., higher ranks) indicating more BOLD dependence and less noise.
+  Units: arbitrary
+
+optimal sign:
+  LongName: Optimal component sign
+  Description: >-
+    Optimal sign determined based on skew direction of component parameter estimates across the brain.
+    In cases where components were left-skewed (-1), the component time series and map weights are
+    flipped prior to metric calculation. This sign applies to the original mixing matrix and map
+    weights. The outputs produced by tedana are already flipped.
+  Levels:
+    1: Component is not flipped prior to metric calculation.
+    -1: Component is flipped prior to metric calculation.
+
+HFC:
+  LongName: High-frequency content
+  Description: >-
+    The normalized frequency (relative to Nyquist) at which the cumulative power spectrum of the
+    component reaches 50 % of its total power above 0.01 Hz. Values near 1 indicate a component dominated
+    by high-frequency content (likely noise); values near 0 indicate a low-frequency, BOLD-like component.
+  Units: arbitrary
+
+PHF:
+  LongName: High-frequency power fraction
+  Description: >-
+    The fraction of the component's power above 0.01 Hz that lies above 0.1 Hz. Values near 1 indicate
+    a component dominated by high-frequency content (likely noise); values near 0 indicate a
+    low-frequency, BOLD-like component. Unlike HFC, the cutoff is a fixed frequency in Hz, so a given
+    threshold has the same meaning at every repetition time. Undefined (NaN) when the Nyquist frequency
+    is at or below 0.2 Hz.
+  Units: arbitrary
+
+Var Exp of rejected to accepted:
+  LongName: 100*R2 of fit of rejected to accepted mixing matrix time series
+  Description: >-
+    The time series for each component are not independent. Time series from rejected components
+    are regressed from the data. For each accepted component, this is a calculation of how much the
+    variance of the accept component times series is explained by the rejected component time series.
+    This is not used in decision trees but might be a useful quality metric.
+  Units: percent
+
+Component:
+  LongName: Component identifier
+  Description: >-
+    The unique identifier of each component. This identifier matches column names in the mixing matrix
+    TSV file.

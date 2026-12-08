@@ -644,6 +644,18 @@ def test_custom_encoder():
     assert test_data == decoded
 
 
+def test_load_yaml(tmp_path):
+    """Test loading of valid and invalid YAML files."""
+    valid_file = tmp_path / "valid.yml"
+    valid_file.write_text("kappa:\n  Levels:\n    -1: flipped\n")
+    assert me.load_yaml(str(valid_file)) == {"kappa": {"Levels": {-1: "flipped"}}}
+
+    invalid_file = tmp_path / "invalid.yml"
+    invalid_file.write_text("kappa: [1, 2")
+    with pytest.raises(ValueError, match="is not a valid YAML"):
+        me.load_yaml(str(invalid_file))
+
+
 @mock.patch("tedana.io.requests.get")
 @mock.patch("tedana.io.op.isfile")
 def test_download_json_file_not_found(mock_isfile, mock_requests_get):

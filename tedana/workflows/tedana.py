@@ -189,7 +189,8 @@ def _get_parser():
         help=(
             "Volume indices to censor (e.g., high-motion volumes). "
             "Censored volumes are excluded from every estimate: masks, T2*/S0, PCA, ICA, "
-            "component metrics and classification, and denoising coefficients. "
+            "component metrics and classification, denoising coefficients, and global "
+            "signal control. "
             "They remain in the output time series, so the time axis is preserved, "
             "but their values are not valid observations and must still be excluded from "
             "downstream analyses. "
@@ -198,7 +199,6 @@ def _get_parser():
             "Indices are 0-based and refer to the input volumes, before dummy scans are "
             "removed; indices within the dummy scans are ignored. "
             "As in Python lists, ranges are start-inclusive and end-exclusive. "
-            "Censoring is not yet supported with --gscontrol. "
             "Default is to not censor any volumes."
         ),
         default=None,
@@ -468,22 +468,6 @@ def _get_parser():
     return parser
 
 
-def _check_censoring_options(*, gscontrol):
-    """Reject options that cannot yet honor temporal censoring.
-
-    Raises
-    ------
-    ValueError
-        If any requested option would use censored volumes.
-    """
-    unsupported = [gs for gs in gscontrol if gs in ("gsr", "mir")]
-    if unsupported:
-        raise ValueError(
-            f"--gscontrol {' '.join(unsupported)} is not yet supported with censoring "
-            "(--exclude), because it would estimate quantities from censored volumes."
-        )
-
-
 def tedana_workflow(
     data,
     tes,
@@ -675,8 +659,8 @@ def tedana_workflow(
         data are the optimally combined data minus the estimated rejected-component signal,
         and the accepted and rejected time series are model estimates. They must still be
         excluded from downstream analyses (see ``desc-censoring_timeseries.tsv``).
-        Censoring is not yet supported with ``gscontrol``. External regressor metrics
-        are fit on retained volumes only.
+        External regressor metrics are fit on retained volumes only. ``gscontrol`` methods
+        are fit on retained volumes, and applied to every volume.
         Default is None (no censoring).
     tedana_command : :obj:`str`, optional
         If the command-line interface was used, this is the command that was
@@ -784,8 +768,6 @@ def tedana_workflow(
         exclude=exclude,
     )
     censoring = fit_sample_mask is not None
-    if censoring:
-        _check_censoring_options(gscontrol=gscontrol)
 
     RepLGR.info(
         "TE-dependence analysis was performed on input data using the tedana workflow "
@@ -880,7 +862,9 @@ def tedana_workflow(
             "At censored volumes, the denoised time series is the optimally combined data "
             "minus the rejected-component signal estimated from the retained-volume model, "
             "so it still contains any artifact in those volumes. The accepted and rejected "
-            "time series are model estimates. None of these are valid observations, and "
+            "time series are model estimates. Global signal control, if used, was fit to "
+            "the retained volumes and applied to every volume. "
+            "None of these are valid observations, and "
             "censored volumes must be excluded from downstream analyses."
         )
         if (n_vols - n_retained) / n_vols >= 0.1:
@@ -995,6 +979,7 @@ def tedana_workflow(
             n_echos=n_echos,
             io_generator=io_generator,
             tr=img_t_r,
+            sample_mask=fit_sample_mask,
         )
 
     fout = io_generator.save_file(data_optcom, "combined img")
@@ -1319,6 +1304,7 @@ def tedana_workflow(
             component_table=component_table,
             classification_tags=selector.classification_tags,
             io_generator=io_generator,
+            sample_mask=fit_sample_mask,
         )
 
     if verbose:
@@ -1446,6 +1432,7 @@ def tedana_workflow(
                 io_generator=io_generator,
                 gscontrol=gscontrol,
                 png_cmap=png_cmap,
+                sample_mask=fit_sample_mask,
             )
 
         if external_regressors is not None:

@@ -139,8 +139,11 @@ Every ``--tedpca`` option works with censoring, and is fit on the retained volum
 For the moving-average options (``aic``, the default, as well as ``kic`` and ``mdl``),
 the moving-average model describes the data's spatial autocorrelation,
 and time points enter only as dimensions, so dropping censored volumes simply reduces that dimension.
-``--gscontrol gsr`` and ``--gscontrol mir`` do not support censoring yet,
-and raise an error if combined with ``--exclude``.
+``--gscontrol gsr`` and ``--gscontrol mir`` are also fit on the retained volumes only,
+and the correction is then applied to every volume.
+The global signal at each volume comes from a spatial regression of that volume alone,
+so the censored volumes have values in the confounds file,
+but they do not affect the global signal map or the other volumes.
 
 Censoring removes data from every estimate, so heavy censoring leaves less data for PCA and ICA,
 and can bias spectral metrics. tedana warns when at least 10% of volumes are censored.

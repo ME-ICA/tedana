@@ -25,9 +25,14 @@ def _write_synthetic_data(tmp_path, n_vols=30):
     shape = (8, 8, 8)
     # S0 and T2* vary across voxels, because nilearn cannot plot nearly constant maps
     s0 = rng.uniform(800, 1200, size=(*shape, 1))
-    s0 = s0 * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    s0 = s0 * (1 + 0.005 * rng.normal(size=(*shape, n_vols)))
     r2s = 1 / rng.uniform(30, 50, size=(*shape, 1))
-    r2s = r2s * (1 + 0.02 * rng.normal(size=(*shape, n_vols)))
+    r2s = r2s * (1 + 0.005 * rng.normal(size=(*shape, n_vols)))
+    # Three BOLD-like signals and two S0 signals, with sparse maps that ICA can separate
+    maps = rng.laplace(size=(*shape, 5))
+    signals = rng.normal(size=(5, n_vols))
+    r2s = r2s * (1 + 0.02 * maps[..., :3] @ signals[:3])
+    s0 = s0 * (1 + 0.01 * maps[..., 3:] @ signals[3:])
     files = []
     for i_echo, te in enumerate(TES):
         data = s0 * np.exp(-te * r2s) + rng.normal(size=(*shape, n_vols))
@@ -251,3 +256,89 @@ def test_tedana_workflow_censoring_verbose():
         data = nb.load(out_dir / f"echo-{i_echo + 1}_desc-Denoised_bold.nii.gz").get_fdata()
         assert data.shape[-1] == 30
         assert np.all(data[..., [3, 4, 20]].std(axis=(0, 1, 2)) > 0)
+
+
+def test_tedana_workflow_gscontrol_censoring():
+    """Censored values do not affect GSR, MIR, or anything after them at retained volumes."""
+    test_dir = make_test_output_dir("tedana-gscontrol-censoring")
+    censored = [3, 4, 20]
+    sample_mask = np.ones(30, dtype=bool)
+    sample_mask[censored] = False
+    files, mask_file = _write_synthetic_data(test_dir)
+    out_dirs = {}
+    for label in ("original", "spiked"):
+        if label == "spiked":
+            for echo_file in files:
+                img = nb.load(echo_file)
+                data = img.get_fdata(dtype=np.float32)
+                data[..., censored] = data[..., censored][::-1] * 20 + 1e5
+                nb.Nifti1Image(data, img.affine, img.header).to_filename(echo_file)
+
+        out_dir = test_dir / label
+        tedana_workflow(
+            files,
+            TES,
+            out_dir=str(out_dir),
+            mask=mask_file,
+            tedpca=5,
+            maxrestart=0,
+            exclude="3,4,20",
+            gscontrol=["gsr", "mir"],
+            verbose=True,
+        )
+        out_dirs[label] = out_dir
+        reclassify_dir = test_dir / f"{label}_reclassify"
+        ica_reclassify_workflow(
+            str(out_dir / "desc-tedana_registry.json"),
+            accept=[0, 1],
+            reject=[2],
+            out_dir=str(reclassify_dir),
+            gscontrol=["gsr", "mir"],
+        )
+        out_dirs[f"{label}_reclassify"] = reclassify_dir
+
+    # The spikes change the global signal at the censored volumes, but not elsewhere
+    metrics_table = pd.read_table(out_dirs["original"] / "desc-tedana_metrics.tsv")
+    assert "accepted" in set(metrics_table["classification"])
+    for column in ("global_signal", "mir_global_signal"):
+        original, spiked = (
+            pd.read_table(out_dirs[label] / "desc-confounds_timeseries.tsv")[column].to_numpy()
+            for label in ("original", "spiked")
+        )
+        assert np.isfinite(original).all()
+        np.testing.assert_allclose(spiked[sample_mask], original[sample_mask], rtol=1e-4)
+        assert not np.allclose(spiked[~sample_mask], original[~sample_mask])
+
+    for suffix in ("", "_reclassify"):
+        for name in (
+            "desc-optcomNoGlobalSignal_bold.nii.gz",
+            "desc-denoised_bold.nii.gz",
+            "desc-T1likeEffect_min.nii.gz",
+            "desc-optcomMIRDenoised_bold.nii.gz",
+        ):
+            original, spiked = (
+                nb.load(out_dirs[f"{label}{suffix}"] / name).get_fdata()
+                for label in ("original", "spiked")
+            )
+            if original.ndim == 4:
+                assert original.shape[-1] == 30
+                original = original[..., sample_mask]
+                spiked = spiked[..., sample_mask]
+
+            np.testing.assert_allclose(
+                spiked,
+                original,
+                rtol=1e-4,
+                atol=1e-4,
+                err_msg=f"{name}{suffix}",
+            )
+
+    for name in ("gsr_boldmap.svg", "mir_boldmap.svg", "carpet_optcom_nogsr.svg"):
+        assert (out_dirs["original"] / "figures" / name).exists()
+
+    for name in ("carpet_optcom_nogsr.svg", "carpet_denoised_mir.svg", "carpet_accepted_mir.svg"):
+        assert "volumes censored" in (out_dirs["original"] / "figures" / name).read_text()
+
+    report = (out_dirs["original"] / "report.txt").read_text()
+    assert "The global signal regression was fit to the retained volumes" in report
+    assert "The minimum image regression was fit to the retained volumes" in report
