@@ -188,6 +188,16 @@ HFC:
     by high-frequency content (likely noise); values near 0 indicate a low-frequency, BOLD-like component.
   Units: arbitrary
 
+PHF:
+  LongName: High-frequency power fraction
+  Description: >-
+    The fraction of the component's power above 0.01 Hz that lies above 0.1 Hz. Values near 1 indicate
+    a component dominated by high-frequency content (likely noise); values near 0 indicate a
+    low-frequency, BOLD-like component. Unlike HFC, the cutoff is a fixed frequency in Hz, so a given
+    threshold has the same meaning at every repetition time. Undefined (NaN) when the Nyquist frequency
+    is at or below 0.2 Hz.
+  Units: arbitrary
+
 Var Exp of rejected to accepted:
   LongName: 100*R2 of fit of rejected to accepted mixing matrix time series
   Description: >-

@@ -35,6 +35,8 @@ def test_get_metadata():
             "classification": ["accepted", "rejected"],
             "rationale": ["BOLD-like", "High noise"],
             "optimal sign": [1, -1],
+            "HFC": [0.2, 0.6],
+            "PHF": [0.3, 0.8],
         }
     )
 
@@ -57,6 +59,9 @@ def test_get_metadata():
     assert "classification" in metadata
     assert "rationale" in metadata
     assert "optimal sign" in metadata
+    assert "HFC" in metadata
+    assert "PHF" in metadata
+    assert metadata["PHF"]["LongName"] == "High-frequency power fraction"
 
     # Check structure of metadata entries
     assert "LongName" in metadata["kappa"]
