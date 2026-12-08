@@ -524,6 +524,114 @@ def test_smoke_filewrite():
             print("File not generated!")
 
 
+def test_output_conventions():
+    """Every output is named in every convention, and "bids" is "bidsv1.11.2"."""
+    config = me.load_json(os.path.join(me.utils.get_resource_path(), "config", "outputs.json"))
+    for value in config.values():
+        assert set(value) == {"orig", "bidsv1.5.0", "bidsv1.11.2"}
+
+    assert me.BIDS_CONVENTION == "bidsv1.11.2"
+    assert me.load_output_config("bids") == me.load_output_config("bidsv1.11.2")
+
+    ref_img = nb.load(os.path.join(data_dir, "mask.nii.gz"))
+    for convention in me.OUTPUT_CONVENTIONS:
+        io_generator = me.OutputGenerator(ref_img, convention=convention, make_figures=False)
+        for description in config:
+            assert io_generator.get_name(description, echo=1, comp="001")
+
+    with pytest.raises(ValueError, match="not one of the supported conventions"):
+        me.load_output_config("bidsv0.0.0")
+
+
+def test_bidsv1_11_2_entity_order():
+    """In bidsv1.11.2, entities follow a fixed order, with desc last (issue #1473)."""
+    entity_order = ["echo", "model", "param", "item", "stat", "desc"]
+    _, cfg = me.load_output_config("bidsv1.11.2")
+    for description, entry in cfg.items():
+        name = entry["name"] if isinstance(entry, dict) else entry
+        entities = [part.split("-")[0] for part in name.split("/")[-1].split("_") if "-" in part]
+        assert set(entities) <= set(entity_order), (description, name)
+        assert entities == sorted(entities, key=entity_order.index), (description, name)
+
+
+def test_bidsv1_11_2_model_entity():
+    """ICA outputs use model-tedana and PCA outputs use model-tedana+PCA.
+
+    The model entity identifies the decomposition, so desc labels do not repeat it.
+    """
+    _, cfg = me.load_output_config("bidsv1.11.2")
+    for description, entry in cfg.items():
+        name = entry["name"] if isinstance(entry, dict) else entry
+        if "model-" not in name:
+            continue
+
+        model = "model-tedana+PCA_" if "PCA" in description else "model-tedana_"
+        assert model in name, (description, name)
+        assert "desc-ICA" not in name and "desc-PCA" not in name, (description, name)
+
+
+def test_get_name_conventions(tmp_path):
+    """Names depend on the convention, and the prefix goes on the file name only."""
+    ref_img = nb.load(os.path.join(data_dir, "mask.nii.gz"))
+    out_dir = str(tmp_path)
+    new = me.OutputGenerator(ref_img, out_dir=out_dir, prefix="sub-01", make_figures=False)
+    old = me.OutputGenerator(
+        ref_img,
+        convention="bidsv1.5.0",
+        out_dir=out_dir,
+        prefix="sub-01",
+        make_figures=False,
+    )
+    assert new.convention == "bidsv1.11.2"
+
+    def _rel(io_generator, description, **kwargs):
+        name = io_generator.get_name(description, **kwargs)
+        return os.path.relpath(name, out_dir).replace(os.sep, "/")
+
+    expected = {
+        "ICA component F-S0 img": (
+            "sub-01_desc-ICAS0_stat-F_statmap.nii.gz",
+            "sub-01_model-tedana_stat-F_desc-S0_boldmap.nii.gz",
+        ),
+        "data description json": ("sub-01_dataset_description.json", "dataset_description.json"),
+        "ICA decision tree json": (
+            "sub-01_desc-ICA_decision_tree.json",
+            "sub-01_model-tedana_tree.json",
+        ),
+        "report html": ("sub-01_tedana_report.html", "sub-01_report.html"),
+        "boilerplate txt": ("sub-01_report.txt", "sub-01_boilerplate.txt"),
+        "references bib": ("sub-01_references.bib", "sub-01_references.bib"),
+        "Rica launcher py": ("open_rica_report.py", "scripts/open_rica_report.py"),
+        "combined carpet svg": (
+            "figures/sub-01_carpet_optcom.svg",
+            "figures/sub-01_desc-optcom_bold.svg",
+        ),
+    }
+    for description, (old_name, new_name) in expected.items():
+        assert _rel(old, description) == old_name
+        assert _rel(new, description) == new_name
+
+    assert _rel(old, "ICA component png", comp="007") == "figures/sub-01_comp_007.png"
+    assert _rel(new, "ICA component png", comp="007") == (
+        "figures/sub-01_model-tedana_param-components_item-007_boldmap.png"
+    )
+
+    # get_output_name matches the OutputGenerator, for files written before it exists
+    for convention, io_generator in (("bids", new), ("bidsv1.5.0", old)):
+        assert me.get_output_name(
+            "boilerplate txt",
+            convention=convention,
+            out_dir=out_dir,
+            prefix="sub-01",
+        ) == io_generator.get_name("boilerplate txt")
+
+
+def test_determine_extension_unknown_type():
+    """Descriptions must end with a known file type."""
+    with pytest.raises(ValueError, match="Cannot determine the file type"):
+        me._determine_extension("ICA components", "desc-ICA_components")
+
+
 # TODO: "BREAK" AND UNIT TESTS
 
 

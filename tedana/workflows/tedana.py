@@ -102,8 +102,8 @@ def _get_parser():
     output_args.add_argument(
         "--convention",
         dest="convention",
-        choices=["orig", "bids"],
-        help='Filenaming convention. "bids" will use the latest BIDS derivatives version.',
+        choices=io.OUTPUT_CONVENTIONS,
+        help=io.CONVENTION_HELP,
         default="bids",
     )
     output_args.add_argument(
@@ -533,8 +533,9 @@ def tedana_workflow(
         from the first echo's data.
         Since most pipelines use better masking tools,
         providing a mask, rather than using compute_epi_mask, is recommended.
-    convention : {'bids', 'orig'}, optional
-        Filenaming convention. bids uses the latest BIDS derivatives version (1.5.0).
+    convention : {'bids', 'bidsv1.11.2', 'bidsv1.5.0', 'orig'}, optional
+        Filenaming convention. 'bids' uses the latest BIDS version, and is the same as
+        'bidsv1.11.2'. 'bidsv1.5.0' was the 'bids' convention until tedana 27.0.0.
         Default is 'bids'.
     prefix : :obj:`str` or None, optional
         Prefix for filenames generated.
@@ -682,11 +683,19 @@ def tedana_workflow(
 
     # boilerplate
     prefix = io._infer_prefix(prefix)
-    basename = f"{prefix}report"
-    extension = "txt"
-    repname = op.join(out_dir, (basename + "." + extension))
-    bibtex_file = op.join(out_dir, f"{prefix}references.bib")
-    repex = op.join(out_dir, (basename + "*"))
+    repname = io.get_output_name(
+        "boilerplate txt",
+        convention=convention,
+        out_dir=out_dir,
+        prefix=prefix,
+    )
+    bibtex_file = io.get_output_name(
+        "references bib",
+        convention=convention,
+        out_dir=out_dir,
+        prefix=prefix,
+    )
+    repex = op.splitext(repname)[0] + "*"
     previousreps = glob(repex)
     previousreps.sort(reverse=True)
     for f in previousreps:
@@ -1323,7 +1332,7 @@ def tedana_workflow(
     # Write out BIDS-compatible description file
     derivative_metadata = {
         "Name": "tedana Outputs",
-        "BIDSVersion": "1.5.0",
+        "BIDSVersion": io_generator.bids_version,
         "DatasetType": "derivative",
         "GeneratedBy": [
             {
@@ -1438,11 +1447,7 @@ def tedana_workflow(
         if external_regressors is not None:
             reporting.static_figures.plot_external_regressors(
                 external_regressors=external_regressors,
-                out_file=os.path.join(
-                    io_generator.out_dir,
-                    "figures",
-                    f"{io_generator.prefix}external_regressors_timeseries.svg",
-                ),
+                out_file=io_generator.get_name("external regressors svg"),
                 tr=img_t_r,
                 sample_mask=fit_sample_mask,
             )
@@ -1465,11 +1470,7 @@ def tedana_workflow(
             reporting.static_figures.plot_heatmap(
                 correlation_df=corr_df,
                 component_table=component_table,
-                out_file=os.path.join(
-                    io_generator.out_dir,
-                    "figures",
-                    f"{io_generator.prefix}confound_correlations.svg",
-                ),
+                out_file=io_generator.get_name("external regressor correlations svg"),
             )
 
             # Add external regressor correlations to the metrics file
@@ -1496,7 +1497,7 @@ def tedana_workflow(
         )
 
     # Generate Rica launcher script
-    rica.setup_rica_report(out_dir)
+    rica.setup_rica_report(out_dir, script_path=io_generator.get_name("Rica launcher py"))
 
     LGR.info("Workflow completed")
 

@@ -101,20 +101,24 @@ def check_integration_outputs(
         for append_name in extra_expected_files:
             expected_files.append(append_name)
 
-    comp_fig_regex = "^figures/.*comp_[0-9]{3}.png$"
+    # Component figures are named comp_XXX.png (orig and bidsv1.5.0 conventions)
+    # or model-tedana_param-components_item-XXX_boldmap.png (bidsv1.11.2 convention)
+    comp_fig_regex = (
+        r"^(figures/.*(?:comp_|param-components_item-))([0-9]{3})((?:_boldmap)?\.png)$"
+    )
     if max_expected_comp and max_expected_comp > 0:
         tmp_comps = sorted([out for out in expected_files if re.match(comp_fig_regex, out)])
-        stored_max_expected_comp = int(tmp_comps[-1][-7:-4])
+        stored_max_expected_comp = int(re.match(comp_fig_regex, tmp_comps[-1]).group(2))
         # Since the prefix can be a variable length, pull from an existing file
-        comp_prefix = tmp_comps[1][:-7]
+        comp_prefix, _, comp_suffix = re.match(comp_fig_regex, tmp_comps[1]).groups()
         # if there are more components than expected, then delete extra file names
         if max_expected_comp < stored_max_expected_comp:
             for comp_idx in range(max_expected_comp + 1, stored_max_expected_comp + 1):
-                expected_files.remove(f"{comp_prefix}{comp_idx:03}.png")
+                expected_files.remove(f"{comp_prefix}{comp_idx:03}{comp_suffix}")
         # if there are fewer components than expected, then add expected file names
         if stored_max_expected_comp < max_expected_comp:
             for comp_idx in range(stored_max_expected_comp + 1, max_expected_comp + 1):
-                expected_files.append(f"{comp_prefix}{comp_idx:03}.png")
+                expected_files.append(f"{comp_prefix}{comp_idx:03}{comp_suffix}")
 
     if max_expected_comp == -1:
         # Remove all component figures from comparisions in both expected_files and found_files
@@ -219,7 +223,7 @@ def test_integration_five_echo(skip_integration):
     )
 
     # Just a check on the component table pending a unit test of load_comptable
-    component_table = os.path.join(out_dir, "sub-01_desc-tedana_metrics.tsv")
+    component_table = os.path.join(out_dir, "sub-01_model-tedana_metrics.tsv")
     df = pd.read_table(component_table)
     assert isinstance(df, pd.DataFrame)
 
@@ -288,9 +292,11 @@ def test_integration_four_echo(skip_integration):
     )
 
     # Manual tags should be added to the tags from the original run
-    original_table = pd.read_table(op.join(out_dir, "sub-01_desc-tedana_metrics.tsv"))
+    original_table = pd.read_table(op.join(out_dir, "sub-01_model-tedana_metrics.tsv"))
     original_tags = set(original_table.loc[1]["classification_tags"].split(","))
-    component_table = pd.read_table(op.join(out_dir_manual, "desc-tedana_metrics.tsv"))
+    component_table = pd.read_table(
+        op.join(out_dir_manual, "model-tedana_metrics.tsv"),
+    )
     assert set(component_table.loc[1]["classification_tags"].split(",")) == {
         *original_tags,
         "manual tag 1",
@@ -398,15 +404,18 @@ def test_integration_four_echo_censoring(skip_integration):
     )
 
     # The report summarizes the censoring
-    with open(op.join(out_dirs["orig"], "tedana_report.html")) as fobj:
+    with open(op.join(out_dirs["orig"], "report.html")) as fobj:
         report = fobj.read()
     assert "Temporal censoring" in report
     assert f"{censored.size} censored" in report
 
     # Full-length outputs
-    mixing = {label: _read(label, "desc-ICA_mixing.tsv").to_numpy() for label in out_dirs}
+    mixing = {
+        label: _read(label, "model-tedana_param-mixing_timeseries.tsv").to_numpy()
+        for label in out_dirs
+    }
     assert mixing["orig"].shape[0] == n_vols
-    pca_mixing = _read("orig", "desc-PCA_mixing.tsv").to_numpy()
+    pca_mixing = _read("orig", "model-tedana+PCA_param-mixing_timeseries.tsv").to_numpy()
     assert np.isnan(pca_mixing[~sample_mask]).all()
     assert np.isfinite(pca_mixing[sample_mask]).all()
     for fname in ("desc-denoised_bold.nii.gz", "desc-optcom_bold.nii.gz"):
@@ -416,7 +425,7 @@ def test_integration_four_echo_censoring(skip_integration):
     np.testing.assert_allclose(mixing["spiked"][sample_mask], mixing["orig"][sample_mask])
     assert not np.allclose(mixing["spiked"][~sample_mask], mixing["orig"][~sample_mask])
 
-    metrics_tables = {label: _read(label, "desc-tedana_metrics.tsv") for label in out_dirs}
+    metrics_tables = {label: _read(label, "model-tedana_metrics.tsv") for label in out_dirs}
     pd.testing.assert_series_equal(
         metrics_tables["spiked"]["classification"],
         metrics_tables["orig"]["classification"],
@@ -432,13 +441,13 @@ def test_integration_four_echo_censoring(skip_integration):
         "desc-adaptiveGoodSignal_mask.nii.gz",
         "T2starmap.nii.gz",
         "S0map.nii.gz",
-        "desc-ICA_components.nii.gz",
-        "desc-ICA_stat-z_components.nii.gz",
-        "desc-PCA_stat-varexp_statmap.nii.gz",
-        "desc-ICA_stat-varexp_statmap.nii.gz",
-        "desc-ICAAccepted_stat-varexp_statmap.nii.gz",
-        "desc-ICARejected_stat-varexp_statmap.nii.gz",
-        "desc-ICAUnmodeled_stat-varexp_statmap.nii.gz",
+        "model-tedana_param-components_boldmap.nii.gz",
+        "model-tedana_param-components_stat-z_boldmap.nii.gz",
+        "model-tedana+PCA_stat-varexp_boldmap.nii.gz",
+        "model-tedana_stat-varexp_boldmap.nii.gz",
+        "model-tedana_stat-varexp_desc-accepted_boldmap.nii.gz",
+        "model-tedana_stat-varexp_desc-rejected_boldmap.nii.gz",
+        "model-tedana_stat-varexp_desc-unmodeled_boldmap.nii.gz",
     ):
         orig = nb.load(op.join(out_dirs["orig"], fname)).get_fdata()
         spiked = nb.load(op.join(out_dirs["spiked"], fname)).get_fdata()
@@ -508,10 +517,12 @@ def test_integration_four_echo_censoring_mapca(skip_integration):
     pca_results = {}
     pca_mixing = {}
     for label, out_dir in out_dirs.items():
-        with open(op.join(out_dir, "desc-PCACrossComponent_metrics.json")) as fobj:
+        with open(op.join(out_dir, "model-tedana+PCA_desc-crossComponent_metrics.json")) as fobj:
             pca_results[label] = json.load(fobj)
 
-        pca_mixing[label] = pd.read_table(op.join(out_dir, "desc-PCA_mixing.tsv")).to_numpy()
+        pca_mixing[label] = pd.read_table(
+            op.join(out_dir, "model-tedana+PCA_param-mixing_timeseries.tsv"),
+        ).to_numpy()
 
     assert pca_mixing["orig"].shape[0] == n_vols
     assert np.isnan(pca_mixing["orig"][~sample_mask]).all()
@@ -583,7 +594,7 @@ def test_integration_four_echo_external_regressors_censoring(
         low_mem=True,
     )
 
-    metrics_table = pd.read_table(op.join(out_dir, "desc-tedana_metrics.tsv"))
+    metrics_table = pd.read_table(op.join(out_dir, "model-tedana_metrics.tsv"))
     for column in metric_columns:
         assert np.isfinite(metrics_table[column]).all(), column
 
@@ -592,8 +603,10 @@ def test_integration_four_echo_external_regressors_censoring(
     ]
     assert correlation_columns
     assert np.isfinite(metrics_table[correlation_columns].to_numpy()).all()
-    assert op.isfile(op.join(out_dir, "figures", "confound_correlations.svg"))
-    assert op.isfile(op.join(out_dir, "figures", "external_regressors_timeseries.svg"))
+    assert op.isfile(
+        op.join(out_dir, "figures", "model-tedana_desc-externalRegressorCorrelations_metrics.svg"),
+    )
+    assert op.isfile(op.join(out_dir, "figures", "desc-externalRegressors_timeseries.svg"))
     assert op.isfile(op.join(out_dir, "desc-censoring_timeseries.tsv"))
 
 
@@ -670,11 +683,11 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
     # Files for accepted components are not expected because all components are rejected
     # Files for PCA component estimation are not expected because a fixed # of comps was specified
     unexpected_files = [
-        "desc-ICAAccepted_components.nii.gz",
-        "desc-ICAAccepted_stat-z_components.nii.gz",
-        "desc-PCACrossComponent_metrics.json",
-        "figures/pca_criteria.svg",
-        "figures/pca_variance_explained.svg",
+        "model-tedana_param-components_desc-accepted_boldmap.nii.gz",
+        "model-tedana_param-components_stat-z_desc-accepted_boldmap.nii.gz",
+        "model-tedana+PCA_desc-crossComponent_metrics.json",
+        "figures/model-tedana+PCA_desc-criteria_metrics.svg",
+        "figures/model-tedana+PCA_desc-varexp_metrics.svg",
     ]
     # Since robustica with only 4 iterations might result in a variable number of finale comps,
     #  using max_expected_comp=-1 to not check the number of component files.
@@ -683,7 +696,7 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
 
     # Rerun in the same dir with supplied mixing matrix & tree that results in no accepted comps
     # This is also the test that supplies a t2smap
-    # and can be used to confirm T2* and S0 QC image are correctly not rendered in tedana_report
+    # and can be used to confirm T2* and S0 QC image are correctly not rendered in the HTML report
     tedana_cli.tedana_workflow(
         data=f"{test_data_path}/three_echo_Cornell_zcat.nii.gz",
         tes=[14.5, 38.5, 62.5],
@@ -703,8 +716,9 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
     # which is skipped here
     unexpected_files.append("desc-confounds_timeseries.tsv")
     # mixing_static is the name of the provided mixing matrix
-    # When rerun in the same directory, report_old is a backup of the immediately previous report
-    extra_expected_files = ["desc_ICA_mixing_static.tsv", "report_old.txt"]
+    # When rerun in the same directory, boilerplate_old is a backup of the immediately previous
+    # boilerplate
+    extra_expected_files = ["desc_ICA_mixing_static.tsv", "boilerplate_old.txt"]
     check_integration_outputs(
         fn,
         out_dir,
@@ -768,9 +782,9 @@ def test_integration_three_echo_external_regressors_single_model(skip_integratio
     fn = files("tedana") / "tests/data/cornell_three_echo_outputs.txt"
     # Files for PCA component estimation are not expected because a fixed % variance was specified
     unexpected_files = [
-        "desc-PCACrossComponent_metrics.json",
-        "figures/pca_criteria.svg",
-        "figures/pca_variance_explained.svg",
+        "model-tedana+PCA_desc-crossComponent_metrics.json",
+        "figures/model-tedana+PCA_desc-criteria_metrics.svg",
+        "figures/model-tedana+PCA_desc-varexp_metrics.svg",
     ]
     check_integration_outputs(
         fn,
@@ -778,8 +792,8 @@ def test_integration_three_echo_external_regressors_single_model(skip_integratio
         max_expected_comp=42,
         unexpected_files=unexpected_files,
         extra_expected_files=[
-            "figures/confound_correlations.svg",
-            "figures/external_regressors_timeseries.svg",
+            "figures/model-tedana_desc-externalRegressorCorrelations_metrics.svg",
+            "figures/desc-externalRegressors_timeseries.svg",
         ],
     )
 
@@ -822,8 +836,8 @@ def test_integration_three_echo_external_regressors_motion_task_models(skip_inte
         fn,
         out_dir,
         extra_expected_files=[
-            "figures/confound_correlations.svg",
-            "figures/external_regressors_timeseries.svg",
+            "figures/model-tedana_desc-externalRegressorCorrelations_metrics.svg",
+            "figures/desc-externalRegressors_timeseries.svg",
         ],
     )
 
@@ -1046,7 +1060,10 @@ def test_integration_reclassify_run_twice(skip_integration):
         out_dir=out_dir,
         no_reports=True,
     )
-    component_table = pd.read_csv(op.join(out_dir, "desc-tedana_metrics.tsv"), sep="\t")
+    component_table = pd.read_csv(
+        op.join(out_dir, "model-tedana_metrics.tsv"),
+        sep="\t",
+    )
     assert set(component_table.loc[1]["classification_tags"].split(",")) == {
         "Likely BOLD",
         "manual tag",
@@ -1061,7 +1078,10 @@ def test_integration_reclassify_run_twice(skip_integration):
     )
     fn = files("tedana") / "tests/data/reclassify_run_twice.txt"
     check_integration_outputs(fn, out_dir, n_logs=2)
-    component_table = pd.read_csv(op.join(out_dir, "desc-tedana_metrics.tsv"), sep="\t")
+    component_table = pd.read_csv(
+        op.join(out_dir, "model-tedana_metrics.tsv"),
+        sep="\t",
+    )
     assert set(component_table.loc[1]["classification_tags"].split(",")) == {
         "Likely BOLD",
         "manual tag 2",

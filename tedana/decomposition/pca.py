@@ -164,17 +164,16 @@ def tedpca(
 
     Generated Files
     ---------------
-    ===========================    =============================================
-    Default Filename               Content
-    ===========================    =============================================
-    desc-PCA_metrics.tsv           PCA component table
-    desc-PCA_metrics.json          Metadata sidecar file describing the
-                                   component table
-    desc-PCA_mixing.tsv            PCA mixing matrix
-    desc-PCA_components.nii.gz     Component weight maps
-    desc-PCA_decomposition.json    Metadata sidecar file describing the PCA
-                                   decomposition
-    ===========================    =============================================
+    File names depend on the output convention. The default (``bids``) names are:
+
+    - ``model-tedana+PCA_metrics.tsv``: PCA component table.
+    - ``model-tedana+PCA_metrics.json``:
+      Metadata sidecar file describing the component table.
+    - ``model-tedana+PCA_param-mixing_timeseries.tsv``: PCA mixing matrix.
+    - ``model-tedana+PCA_param-components_stat-z_boldmap.nii.gz``:
+      Z-scored component weight maps.
+    - ``model-tedana+PCA_decomposition.json``:
+      Metadata sidecar file describing the PCA decomposition.
 
     References
     ----------

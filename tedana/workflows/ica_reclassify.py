@@ -123,8 +123,8 @@ def _get_parser():
     output_args.add_argument(
         "--convention",
         dest="convention",
-        choices=["orig", "bids"],
-        help='Filenaming convention. "bids" will use the latest BIDS derivatives version.',
+        choices=io.OUTPUT_CONVENTIONS,
+        help=io.CONVENTION_HELP,
         default="bids",
     )
     output_args.add_argument(
@@ -363,11 +363,19 @@ def ica_reclassify_workflow(
 
     # boilerplate
     prefix = io._infer_prefix(prefix)
-    basename = f"{prefix}report"
-    extension = "txt"
-    repname = op.join(out_dir, (basename + "." + extension))
-    bibtex_file = op.join(out_dir, f"{prefix}references.bib")
-    repex = op.join(out_dir, (basename + "*"))
+    repname = io.get_output_name(
+        "boilerplate txt",
+        convention=convention,
+        out_dir=out_dir,
+        prefix=prefix,
+    )
+    bibtex_file = io.get_output_name(
+        "references bib",
+        convention=convention,
+        out_dir=out_dir,
+        prefix=prefix,
+    )
+    repex = op.splitext(repname)[0] + "*"
     previousreps = glob(repex)
     previousreps.sort(reverse=True)
     for f in previousreps:
@@ -668,7 +676,7 @@ def ica_reclassify_workflow(
     # Write out BIDS-compatible description file
     derivative_metadata = {
         "Name": "tedana Outputs",
-        "BIDSVersion": "1.5.0",
+        "BIDSVersion": io_generator.bids_version,
         "DatasetType": "derivative",
         "GeneratedBy": [
             {
@@ -749,7 +757,10 @@ def ica_reclassify_workflow(
     io_generator.save_self()
 
     # Generate Rica launcher script
-    rica.setup_rica_report(io_generator.out_dir)
+    rica.setup_rica_report(
+        io_generator.out_dir,
+        script_path=io_generator.get_name("Rica launcher py"),
+    )
 
     LGR.info("Workflow completed")
 

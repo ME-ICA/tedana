@@ -104,6 +104,26 @@ class TestGenerateRicaLauncherScript:
 
         assert str(custom_port) in content
 
+    def test_script_in_subdirectory_serves_output_dir(self, tmp_path):
+        """A launcher in a subdirectory serves the output directory, not its own folder."""
+        script_path = tmp_path / "scripts" / "open_rica_report.py"
+        launcher_path = rica.generate_rica_launcher_script(tmp_path, script_path=script_path)
+
+        assert launcher_path == script_path
+        assert launcher_path.exists()
+        content = launcher_path.read_text()
+        assert "DATA_DIR = '..'" in content
+
+        # The generated script must still be valid Python
+        compile(content, str(launcher_path), "exec")
+
+    def test_script_in_output_dir_serves_output_dir(self, tmp_path):
+        """By default, the launcher is in, and serves, the output directory."""
+        content = rica.generate_rica_launcher_script(tmp_path).read_text()
+
+        assert "DATA_DIR = '.'" in content
+        compile(content, "open_rica_report.py", "exec")
+
 
 class TestIsCachedFunctions:
     """Tests for cache checking functions."""

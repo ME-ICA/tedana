@@ -34,6 +34,38 @@ else:
 LGR = logging.getLogger("GENERAL")
 RepLGR = logging.getLogger("REPORT")
 
+#: The naming convention that "bids" refers to.
+#: Before tedana 27.0.0, "bids" referred to "bidsv1.5.0".
+BIDS_CONVENTION = "bidsv1.11.2"
+
+#: The naming conventions in tedana's default outputs.json file.
+OUTPUT_CONVENTIONS = ("bids", "bidsv1.11.2", "bidsv1.5.0", "orig")
+
+#: The BIDS version reported in dataset_description.json, by naming convention.
+#: Other conventions (e.g., from a custom configuration file) report "1.5.0".
+BIDS_VERSIONS = {"bidsv1.11.2": "1.11.2", "bidsv1.5.0": "1.5.0", "orig": "1.5.0"}
+
+#: Command-line help text for the --convention option.
+CONVENTION_HELP = (
+    "Filenaming convention. "
+    '"bids" uses the latest BIDS version, and is the same as "bidsv1.11.2". '
+    '"bidsv1.5.0" was the "bids" convention until tedana 27.0.0. '
+    '"orig" uses the original, non-BIDS file names.'
+)
+
+#: Allowed and preferred extensions, by the last word of an output's description.
+OUTPUT_EXTENSIONS = {
+    "img": ([".nii", ".nii.gz"], ".nii.gz"),
+    "json": ([".json"], ".json"),
+    "tsv": ([".tsv"], ".tsv"),
+    "svg": ([".svg"], ".svg"),
+    "png": ([".png"], ".png"),
+    "html": ([".html"], ".html"),
+    "txt": ([".txt"], ".txt"),
+    "bib": ([".bib"], ".bib"),
+    "py": ([".py"], ".py"),
+}
+
 ALLOWED_COMPONENT_DELIMITERS = (
     "\t",
     "\n",
@@ -70,8 +102,10 @@ class OutputGenerator:
     ----------
     reference_img : img_like
         The reference image which defines affine, shape, etc. of output images.
-    convention : {"bidsv1.5.0", "orig", or other str}, optional
-        Default is "bidsv1.5.0". Must correspond to a key in ``config``.
+    convention : {"bids", "bidsv1.11.2", "bidsv1.5.0", "orig", or other str}, optional
+        Default is "bids", which is the same as "bidsv1.11.2".
+        "bidsv1.5.0" was the "bids" convention before tedana 27.0.0.
+        Must correspond to a key in ``config``.
     out_dir : str, optional
         Output directory. Default is current working directory (".").
     prefix : None or str, optional
@@ -92,6 +126,9 @@ class OutputGenerator:
         The reference image which defines affine, shape, etc. of output images.
     convention : str
         The naming convention for output files.
+    bids_version : str
+        The BIDS version that the naming convention follows,
+        for the BIDSVersion field of dataset_description.json.
     out_dir : str
         Directory in which outputs will be saved.
     figures_dir : str
@@ -110,7 +147,7 @@ class OutputGenerator:
     def __init__(
         self,
         reference_img,
-        convention="bidsv1.5.0",
+        convention="bids",
         out_dir=".",
         prefix="",
         config="auto",
@@ -119,28 +156,13 @@ class OutputGenerator:
         verbose=False,
         old_registry=None,
     ):
-        if config == "auto":
-            config = op.join(utils.get_resource_path(), "config", "outputs.json")
-
-        if convention == "bids":
-            # modify to update default bids convention number
-            convention = "bidsv1.5.0"
-
-        config = load_json(config)
-
-        cfg = {}
-        for k, v in config.items():
-            if convention not in v.keys():
-                raise ValueError(
-                    f"Convention {convention} is not one of the supported conventions "
-                    f"({', '.join(v.keys())})"
-                )
-            cfg[k] = v[convention]
+        convention, cfg = load_output_config(convention=convention, config=config)
 
         self.config = cfg
         self.reference_img = check_niimg(reference_img)
         self.mask = None
         self.convention = convention
+        self.bids_version = BIDS_VERSIONS.get(convention, "1.5.0")
         self.out_dir = op.abspath(out_dir)
         self.figures_dir = op.join(out_dir, "figures")
         self.prefix = _infer_prefix(prefix)
@@ -188,22 +210,7 @@ class OutputGenerator:
         extension : str
             File extension for the filename.
         """
-        if description.endswith("img"):
-            allowed_extensions = [".nii", ".nii.gz"]
-            preferred_extension = ".nii.gz"
-        elif description.endswith("json"):
-            allowed_extensions = [".json"]
-            preferred_extension = ".json"
-        elif description.endswith("tsv"):
-            allowed_extensions = [".tsv"]
-            preferred_extension = ".tsv"
-
-        if not any(name.endswith(ext) for ext in allowed_extensions):
-            extension = preferred_extension
-        else:
-            extension = ""
-
-        return extension
+        return _determine_extension(description, name)
 
     def register_input(self, names):
         """Register input filenames.
@@ -250,16 +257,17 @@ class OutputGenerator:
         function. get_fields simplifies this process by creating a set of
         name variables based on the configuration which we expect to match
         a passed variable name, and then we fill in the value.
+
+        A configured name may include a subdirectory (e.g., ``figures/``),
+        in which case the prefix is applied to the file name, not the subdirectory.
         """
-        name = self.config[description]
-        extension = self._determine_extension(description, name)
-
-        name_variables = get_fields(name)
-        name_kwargs = {k: v for k, v in kwargs.items() if k in name_variables}
-
-        name = name.format(**name_kwargs)
-        name = op.join(self.out_dir, self.prefix + name + extension)
-        return name
+        return _build_output_path(
+            self.config[description],
+            description=description,
+            out_dir=self.out_dir,
+            prefix=self.prefix,
+            **kwargs,
+        )
 
     def save_file(self, data, description, **kwargs):
         """Save data to a filename determined by the file's description and config info.
@@ -811,15 +819,15 @@ def write_split_ts(
     desc-denoised_bold.nii.gz                Denoised time series.
 
     if io_generator.verbose==True
-    desc-optcomAccepted_bold.nii.gz          High-Kappa time series.
-    desc-optcomRejected_bold.nii.gz          Low-Kappa time series.
+    desc-optcom+accepted_bold.nii.gz         High-Kappa time series.
+    desc-optcom+rejected_bold.nii.gz         Low-Kappa time series.
 
     if echo>0
-    echo-[echo]_desc-Accepted_bold.nii.gz    High-Kappa timeseries for echo
+    echo-[echo]_desc-accepted_bold.nii.gz    High-Kappa timeseries for echo
                                              number ``echo``.
-    echo-[echo]_desc-Rejected_bold.nii.gz    Low-Kappa timeseries for echo
+    echo-[echo]_desc-rejected_bold.nii.gz    Low-Kappa timeseries for echo
                                              number ``echo``.
-    echo-[echo]_desc-Denoised_bold.nii.gz    Denoised timeseries for echo
+    echo-[echo]_desc-denoised_bold.nii.gz    Denoised timeseries for echo
                                              number ``echo``.
     =====================================    ============================================
     """
@@ -903,22 +911,22 @@ def writeresults(
     Generated Files
     ---------------
 
-    =========================================    ===============================================
-    Filename                                     Content
-    =========================================    ===============================================
-    desc-denoised_bold.nii.gz                    Denoised time series.
-    desc-optcomAccepted_bold.nii.gz              High-Kappa time series. (only with verbose)
-    desc-optcomRejected_bold.nii.gz              Low-Kappa time series. (only with verbose)
-    desc-ICA_components.nii.gz                   Spatial component maps for all components.
-    desc-ICA_stat-z_components.nii.gz            Z-normalized spatial component maps
-                                                 for all components.
-    desc-ICAAccepted_components.nii.gz           Spatial component maps for accepted components.
-    desc-ICAAccepted_stat-z_components.nii.gz    Z-normalized spatial component maps
-                                                 for accepted components.
-    desc-ICAOrth_components.nii.gz               Spatial component maps for all components from
-                                                 orthogonalized mixing matrix. Only created if
-                                                 tedort and verbose are enabled.
-    =========================================    ===============================================
+    File names depend on the output convention. The default (``bids``) names are:
+
+    - ``desc-denoised_bold.nii.gz``: Denoised time series.
+    - ``desc-optcom+accepted_bold.nii.gz``: High-Kappa time series (only with verbose).
+    - ``desc-optcom+rejected_bold.nii.gz``: Low-Kappa time series (only with verbose).
+    - ``model-tedana_param-components_boldmap.nii.gz``:
+      Spatial component maps for all components.
+    - ``model-tedana_param-components_stat-z_boldmap.nii.gz``:
+      Z-normalized spatial component maps for all components.
+    - ``model-tedana_param-components_desc-accepted_boldmap.nii.gz``:
+      Spatial component maps for accepted components.
+    - ``model-tedana_param-components_stat-z_desc-accepted_boldmap.nii.gz``:
+      Z-normalized spatial component maps for accepted components.
+    - ``model-tedana_param-components_desc-orth_boldmap.nii.gz``:
+      Spatial component maps for all components from orthogonalized mixing matrix.
+      Only created if tedort and verbose are enabled.
     """
     acc = component_table[component_table.classification == "accepted"].index.values
     write_split_ts(
@@ -1001,11 +1009,11 @@ def writeresults_echoes(data_cat, mixing, mask, component_table, io_generator, s
     =====================================    ===================================
     Filename                                 Content
     =====================================    ===================================
-    echo-[echo]_desc-Accepted_bold.nii.gz    High-Kappa timeseries for echo
+    echo-[echo]_desc-accepted_bold.nii.gz    High-Kappa timeseries for echo
                                              number ``echo``.
-    echo-[echo]_desc-Rejected_bold.nii.gz    Low-Kappa timeseries for echo
+    echo-[echo]_desc-rejected_bold.nii.gz    Low-Kappa timeseries for echo
                                              number ``echo``.
-    echo-[echo]_desc-Denoised_bold.nii.gz    Denoised timeseries for echo
+    echo-[echo]_desc-denoised_bold.nii.gz    Denoised timeseries for echo
                                              number ``echo``.
     =====================================    ===================================
     """
@@ -1199,6 +1207,153 @@ def _infer_prefix(prefix):
     """Determine the appropriate prefix for output files."""
     prefix = prefix + "_" if (prefix != "" and not prefix.endswith("_")) else prefix
     return prefix
+
+
+def load_output_config(convention="bids", config="auto"):
+    """Load the output file names for one naming convention.
+
+    Parameters
+    ----------
+    convention : str, optional
+        The naming convention. Must correspond to a key in each of ``config``'s entries.
+        "bids" refers to the latest BIDS convention (``BIDS_CONVENTION``).
+        Default is "bids".
+    config : str, optional
+        Path to the configuration json file.
+        Default is "auto", which uses tedana's default configuration file.
+
+    Returns
+    -------
+    convention : str
+        The naming convention, with "bids" resolved to a specific version.
+    cfg : dict
+        File names for the convention, keyed by file description.
+        Each value is either a file name or a dictionary with the keys "name" and "prefix",
+        where "prefix" indicates whether the output prefix is prepended to the file name.
+    """
+    if config == "auto":
+        config = op.join(utils.get_resource_path(), "config", "outputs.json")
+
+    if convention == "bids":
+        convention = BIDS_CONVENTION
+
+    config = load_json(config)
+
+    cfg = {}
+    for k, v in config.items():
+        if convention not in v.keys():
+            raise ValueError(
+                f"Convention {convention} is not one of the supported conventions "
+                f"({', '.join(v.keys())})"
+            )
+        cfg[k] = v[convention]
+
+    return convention, cfg
+
+
+def get_output_name(description, convention="bids", out_dir=".", prefix="", **kwargs):
+    """Get the path of a tedana output file without an OutputGenerator.
+
+    This is useful for files that are written before an OutputGenerator can be created,
+    such as the boilerplate text file.
+
+    Parameters
+    ----------
+    description : str
+        The description of the file. Must be a key in tedana's default outputs.json file.
+    convention : str, optional
+        The naming convention. Default is "bids".
+    out_dir : str, optional
+        Output directory. Default is ".".
+    prefix : str, optional
+        Prefix to prepend to output filenames. Default is "".
+    kwargs : keyword arguments
+        Additional arguments used to format the base filename string.
+
+    Returns
+    -------
+    name : str
+        The full path for the filename.
+    """
+    _, cfg = load_output_config(convention=convention)
+    return _build_output_path(
+        cfg[description],
+        description=description,
+        out_dir=op.abspath(out_dir),
+        prefix=_infer_prefix(prefix),
+        **kwargs,
+    )
+
+
+def _determine_extension(description, name):
+    """Infer the extension for a file based on its description.
+
+    Parameters
+    ----------
+    description : str
+        The description of the file. The last word determines the file type.
+    name : str
+        Filename corresponding to the description.
+
+    Returns
+    -------
+    extension : str
+        File extension for the filename.
+        Empty if ``name`` already ends with an allowed extension.
+    """
+    file_type = description.split()[-1]
+    if file_type not in OUTPUT_EXTENSIONS:
+        raise ValueError(
+            f"Cannot determine the file type of '{description}'. "
+            f"Descriptions must end with one of: {', '.join(OUTPUT_EXTENSIONS)}"
+        )
+
+    allowed_extensions, preferred_extension = OUTPUT_EXTENSIONS[file_type]
+    if any(name.endswith(ext) for ext in allowed_extensions):
+        return ""
+
+    return preferred_extension
+
+
+def _build_output_path(entry, description, out_dir, prefix, **kwargs):
+    """Build the full path of an output file from its configuration entry.
+
+    Parameters
+    ----------
+    entry : str or dict
+        The file's entry in the output configuration for one convention.
+        Either the file name or a dictionary with the keys "name" and "prefix".
+        The name may include a subdirectory of the output directory (e.g., ``figures/``).
+    description : str
+        The description of the file.
+    out_dir : str
+        Output directory.
+    prefix : str
+        Prefix to prepend to the file name, unless the entry says otherwise.
+    kwargs : keyword arguments
+        Additional arguments used to format the base filename string.
+
+    Returns
+    -------
+    name : str
+        The full path for the filename.
+    """
+    if isinstance(entry, dict):
+        name = entry["name"]
+        use_prefix = entry.get("prefix", True)
+    else:
+        name = entry
+        use_prefix = True
+
+    extension = _determine_extension(description, name)
+
+    name_variables = get_fields(name)
+    name_kwargs = {k: v for k, v in kwargs.items() if k in name_variables}
+    name = name.format(**name_kwargs)
+
+    subdir, basename = op.split(name)
+    basename = (prefix if use_prefix else "") + basename + extension
+    return op.join(out_dir, subdir, basename)
 
 
 def load_data_nilearn(data, mask_img, n_echos, dtype=np.float32):

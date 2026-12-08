@@ -1,6 +1,8 @@
 """Dynamic figures for tedana report."""
 
+import os
 from math import pi
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -29,7 +31,8 @@ tap_callback_jscode = """
 
         // Image Below Plots
         div.text = ""
-        var line = "<span><img src='./figures/"+prefix+"comp_"+selected_padded_forIMG+".png'" +
+        var comp_figure = comp_figure_template.replace(comp_placeholder, selected_padded_forIMG)
+        var line = "<span><img src='"+comp_figure+"'" +
             " alt='Component Map'><span>\\n";
         console.log('Linea: ' + line)
         var text = div.text.concat(line);
@@ -451,12 +454,19 @@ def _tap_callback(comptable_cds, div_content, io_generator):
     CustomJS : bokeh.models.CustomJS
         Javascript function that adds the tapping functionality
     """
+    # Path of the component figures relative to the report, with a placeholder for the number
+    comp_placeholder = "COMPONENT_NUMBER"
+    comp_figure = io_generator.get_name("ICA component png", comp=comp_placeholder)
+    report_dir = os.path.dirname(io_generator.get_name("report html"))
+    comp_figure_template = "./" + Path(os.path.relpath(comp_figure, report_dir)).as_posix()
+
     return models.CustomJS(
         args=dict(
             source_comp_table=comptable_cds,
             div=div_content,
             outdir=io_generator.out_dir,
-            prefix=io_generator.prefix,
+            comp_figure_template=comp_figure_template,
+            comp_placeholder=comp_placeholder,
         ),
         code=tap_callback_jscode,
     )

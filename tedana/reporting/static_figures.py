@@ -211,9 +211,7 @@ def carpet_plot(
     )
     _mark_censored_volumes(fig, sample_mask)
     fig.tight_layout()
-    fig.savefig(
-        os.path.join(io_generator.out_dir, "figures", f"{io_generator.prefix}carpet_optcom.svg")
-    )
+    fig.savefig(io_generator.get_name("combined carpet svg"))
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(14, 7))
@@ -227,9 +225,7 @@ def carpet_plot(
     )
     _mark_censored_volumes(fig, sample_mask)
     fig.tight_layout()
-    fig.savefig(
-        os.path.join(io_generator.out_dir, "figures", f"{io_generator.prefix}carpet_denoised.svg")
-    )
+    fig.savefig(io_generator.get_name("denoised carpet svg"))
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(14, 7))
@@ -243,9 +239,7 @@ def carpet_plot(
     )
     _mark_censored_volumes(fig, sample_mask)
     fig.tight_layout()
-    fig.savefig(
-        os.path.join(io_generator.out_dir, "figures", f"{io_generator.prefix}carpet_accepted.svg")
-    )
+    fig.savefig(io_generator.get_name("high kappa carpet svg"))
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(14, 7))
@@ -259,9 +253,7 @@ def carpet_plot(
     )
     _mark_censored_volumes(fig, sample_mask)
     fig.tight_layout()
-    fig.savefig(
-        os.path.join(io_generator.out_dir, "figures", f"{io_generator.prefix}carpet_rejected.svg")
-    )
+    fig.savefig(io_generator.get_name("low kappa carpet svg"))
     plt.close(fig)
 
     if (gscontrol is not None) and ("gsr" in gscontrol):
@@ -277,13 +269,7 @@ def carpet_plot(
         )
         _mark_censored_volumes(fig, sample_mask)
         fig.tight_layout()
-        fig.savefig(
-            os.path.join(
-                io_generator.out_dir,
-                "figures",
-                f"{io_generator.prefix}carpet_optcom_nogsr.svg",
-            )
-        )
+        fig.savefig(io_generator.get_name("has gs combined carpet svg"))
         plt.close(fig)
 
     if (gscontrol is not None) and ("mir" in gscontrol):
@@ -299,13 +285,7 @@ def carpet_plot(
         )
         _mark_censored_volumes(fig, sample_mask)
         fig.tight_layout()
-        fig.savefig(
-            os.path.join(
-                io_generator.out_dir,
-                "figures",
-                f"{io_generator.prefix}carpet_denoised_mir.svg",
-            )
-        )
+        fig.savefig(io_generator.get_name("mir denoised carpet svg"))
         plt.close(fig)
 
         if io_generator.verbose:
@@ -321,13 +301,7 @@ def carpet_plot(
             )
             _mark_censored_volumes(fig, sample_mask)
             fig.tight_layout()
-            fig.savefig(
-                os.path.join(
-                    io_generator.out_dir,
-                    "figures",
-                    f"{io_generator.prefix}carpet_accepted_mir.svg",
-                )
-            )
+            fig.savefig(io_generator.get_name("ICA accepted mir denoised carpet svg"))
             plt.close(fig)
 
 
@@ -491,8 +465,7 @@ def _generate_single_component_figure(
     component_img,
     tr,
     png_cmap,
-    out_dir,
-    prefix,
+    out_file,
     sample_mask=None,
 ):
     """Generate a figure for a single component.
@@ -511,10 +484,8 @@ def _generate_single_component_figure(
         Repetition time of the time series.
     png_cmap : str
         Colormap to use for the spatial map.
-    out_dir : str
-        Output directory path.
-    prefix : str
-        Prefix for the output file name.
+    out_file : str
+        Path of the output figure.
     sample_mask : (T,) array_like of bool or None, optional
         Temporal censoring mask (True = retained). Default is None.
     """
@@ -542,9 +513,6 @@ def _generate_single_component_figure(
     # (Lomb-Scargle over retained volumes when censored)
     spectrum, freqs = utils.get_spectrum(component_timeseries, tr, sample_mask=sample_mask)
 
-    plot_name = f"{prefix}comp_{str(compnum).zfill(3)}.png"
-    compplot_name = os.path.join(out_dir, "figures", plot_name)
-
     plot_component(
         stat_img=component_img,
         component_timeseries=component_timeseries,
@@ -554,7 +522,7 @@ def _generate_single_component_figure(
         classification_color=line_color,
         png_cmap=png_cmap,
         title=plt_title,
-        out_file=compplot_name,
+        out_file=out_file,
         classification_linestyle=line_style,
         sample_mask=sample_mask,
     )
@@ -602,8 +570,7 @@ def comp_figures(component_table, mixing, io_generator, png_cmap, sample_mask=No
             component_img=component_img,
             tr=tr,
             png_cmap=png_cmap,
-            out_dir=io_generator.out_dir,
-            prefix=io_generator.prefix,
+            out_file=io_generator.get_name("ICA component png", comp=str(compnum).zfill(3)),
             sample_mask=sample_mask,
         )
 
@@ -680,8 +647,7 @@ def pca_results(criteria, n_components, all_varex, io_generator):
     plt.legend()
 
     #  Save the plot
-    plot_name = f"{io_generator.prefix}pca_criteria.svg"
-    pca_criteria_name = os.path.join(io_generator.out_dir, "figures", plot_name)
+    pca_criteria_name = io_generator.get_name("PCA criteria svg")
     plt.savefig(pca_criteria_name)
     plt.close()
 
@@ -742,8 +708,7 @@ def pca_results(criteria, n_components, all_varex, io_generator):
     plt.legend()
 
     #  Save the plot
-    plot_name = f"{io_generator.prefix}pca_variance_explained.svg"
-    pca_variance_explained_name = os.path.join(io_generator.out_dir, "figures", plot_name)
+    pca_variance_explained_name = io_generator.get_name("PCA variance explained svg")
     plt.savefig(pca_variance_explained_name)
     plt.close()
 
@@ -950,7 +915,7 @@ def plot_t2star_and_s0(
     # Plot histograms
     t2star_data = masking.apply_mask(t2star_img, mask)
     t2s_p98 = np.percentile(t2star_data, 98)
-    t2star_histogram = f"{io_generator.prefix}t2star_histogram.svg"
+    t2star_histogram = io_generator.get_name("t2star histogram svg")
 
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.hist(t2star_data[t2star_data <= t2s_p98], bins=100)
@@ -959,14 +924,14 @@ def plot_t2star_and_s0(
     ax.set_ylabel("Count", fontsize=16)
     ax.set_xlabel("Seconds\n(limited to 98th percentile)", fontsize=16)
     fig.tight_layout()
-    fig.savefig(os.path.join(io_generator.out_dir, "figures", t2star_histogram))
+    fig.savefig(t2star_histogram)
     plt.close(fig)
 
     # Only plot S0 data if the file exists
     if s0_exists:
         s0_data = masking.apply_mask(s0_img, mask)
         s0_p98 = np.percentile(s0_data, 98)
-        s0_histogram = f"{io_generator.prefix}s0_histogram.svg"
+        s0_histogram = io_generator.get_name("s0 histogram svg")
 
         fig, ax = plt.subplots(figsize=(10, 6))
         ax.hist(s0_data[s0_data <= s0_p98], bins=100)
@@ -975,24 +940,22 @@ def plot_t2star_and_s0(
         ax.set_ylabel("Count", fontsize=16)
         ax.set_xlabel("Arbitrary Units\n(limited to 98th percentile)", fontsize=16)
         fig.tight_layout()
-        fig.savefig(os.path.join(io_generator.out_dir, "figures", s0_histogram))
+        fig.savefig(s0_histogram)
         plt.close(fig)
 
     # Plot T2* and S0 maps
-    t2star_plot = f"{io_generator.prefix}t2star_brain.svg"
     _plot_stat_mosaic(
         in_file=t2star_img,
-        out_file=os.path.join(io_generator.out_dir, "figures", t2star_plot),
+        out_file=io_generator.get_name("t2star svg"),
         cmap="gray",
         mask_img=mask,
     )
 
     # Only plot S0 map if the file exists
     if s0_exists:
-        s0_plot = f"{io_generator.prefix}s0_brain.svg"
         _plot_stat_mosaic(
             in_file=s0_img,
-            out_file=os.path.join(io_generator.out_dir, "figures", s0_plot),
+            out_file=io_generator.get_name("s0 svg"),
             cmap="gray",
             mask_img=mask,
         )
@@ -1047,21 +1010,13 @@ def plot_rmse(
     )
     ax.legend(["Median", "25th-75th percentiles", "2nd and 98th percentiles"])
     ax.set_title("Root mean squared error of T2* and S0 fit across voxels", fontsize=20)
-    rmse_ts_plot = os.path.join(
-        io_generator.out_dir,
-        "figures",
-        f"{io_generator.prefix}rmse_timeseries.svg",
-    )
+    rmse_ts_plot = io_generator.get_name("rmse timeseries svg")
     ax.set_xlim(0, time_arr[-2])
     fig.savefig(rmse_ts_plot)
     plt.close(fig)
 
     # Plot RMSE
-    rmse_brain_plot = os.path.join(
-        io_generator.out_dir,
-        "figures",
-        f"{io_generator.prefix}rmse_brain.svg",
-    )
+    rmse_brain_plot = io_generator.get_name("rmse svg")
     _plot_stat_mosaic(
         in_file=rmse_img,
         out_file=rmse_brain_plot,
@@ -1171,8 +1126,7 @@ def plot_adaptive_mask(
     for text in legend.get_texts():
         text.set_color("white")
 
-    adaptive_mask_plot = f"{io_generator.prefix}adaptive_mask.svg"
-    fig.savefig(os.path.join(io_generator.out_dir, "figures", adaptive_mask_plot))
+    fig.savefig(io_generator.get_name("adaptive mask svg"))
 
 
 def plot_gscontrol(
@@ -1213,8 +1167,7 @@ def plot_gscontrol(
         timeseries = confounds_df["global_signal"].values
         spectrum, freqs = utils.get_spectrum(timeseries, tr, sample_mask=sample_mask)
 
-        plot_name = f"{io_generator.prefix}gsr_boldmap.svg"
-        plot_name = os.path.join(io_generator.out_dir, "figures", plot_name)
+        plot_name = io_generator.get_name("gs svg")
 
         plot_component(
             stat_img=gsr_img,
@@ -1237,8 +1190,7 @@ def plot_gscontrol(
         timeseries = confounds_df["mir_global_signal"].values
         spectrum, freqs = utils.get_spectrum(timeseries, tr, sample_mask=sample_mask)
 
-        plot_name = f"{io_generator.prefix}mir_boldmap.svg"
-        plot_name = os.path.join(io_generator.out_dir, "figures", plot_name)
+        plot_name = io_generator.get_name("t1 like svg")
 
         plot_component(
             stat_img=mir_img,
@@ -1521,31 +1473,28 @@ def plot_decay_variance(
         copy_header=True,
     )
 
-    names = [
-        "stat-variance_desc-t2star_statmap",
-        "stat-variance_desc-s0_statmap",
-        "stat-covariance_desc-t2star+s0_statmap",
+    keys = [
+        ("t2star variance img", "t2star variance svg"),
+        ("s0 variance img", "s0 variance svg"),
+        ("t2star-s0 covariance img", "t2star-s0 covariance svg"),
     ]
-    imgs = ["t2star variance img", "s0 variance img", "t2star-s0 covariance img"]
-    for name, img in zip(names, imgs):
-        in_file = io_generator.get_name(img)
-        plot_name = f"{io_generator.prefix}{name}.svg"
+    for img_key, figure_key in keys:
         _plot_stat_mosaic(
-            in_file=in_file,
-            out_file=os.path.join(io_generator.out_dir, "figures", plot_name),
+            in_file=io_generator.get_name(img_key),
+            out_file=io_generator.get_name(figure_key),
             cmap="Reds",
             mask_img=mask_img,
             threshold=0,
         )
 
 
-#: Variance explained maps shown in the report: (registry key, figure name).
+#: Variance explained maps shown in the report: (map's registry key, figure's key).
 VARIANCE_EXPLAINED_FIGURES = (
-    ("PCA varexp img", "desc-PCA_stat-varexp_statmap"),
-    ("ICA varexp img", "desc-ICA_stat-varexp_statmap"),
-    ("ICA accepted varexp img", "desc-ICAAccepted_stat-varexp_statmap"),
-    ("ICA rejected varexp img", "desc-ICARejected_stat-varexp_statmap"),
-    ("ICA unmodeled varexp img", "desc-ICAUnmodeled_stat-varexp_statmap"),
+    ("PCA varexp img", "PCA varexp svg"),
+    ("ICA varexp img", "ICA varexp svg"),
+    ("ICA accepted varexp img", "ICA accepted varexp svg"),
+    ("ICA rejected varexp img", "ICA rejected varexp svg"),
+    ("ICA unmodeled varexp img", "ICA unmodeled varexp svg"),
 )
 
 
@@ -1569,7 +1518,7 @@ def plot_variance_explained_maps(
     # nilearn otherwise picks each map's slices from that map's own values
     cut_coords = _mosaic_cut_coords(io_generator.mask)
 
-    for key, name in VARIANCE_EXPLAINED_FIGURES:
+    for key, figure_key in VARIANCE_EXPLAINED_FIGURES:
         # Only plot maps written by this run, not stale files from an earlier run.
         # ica_reclassify's registry also lists the original run's files, by their paths
         # relative to the new output directory, so the key alone is not enough.
@@ -1577,10 +1526,9 @@ def plot_variance_explained_maps(
         if io_generator.registry.get(key) != os.path.basename(in_file):
             continue
 
-        plot_name = f"{io_generator.prefix}{name}.svg"
         _plot_stat_mosaic(
             in_file=in_file,
-            out_file=os.path.join(io_generator.out_dir, "figures", plot_name),
+            out_file=io_generator.get_name(figure_key),
             cmap="viridis",
             mask_img=None,
             vlim=(0, 100),

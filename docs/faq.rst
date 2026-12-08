@@ -101,7 +101,7 @@ and the coefficients used for denoising.
 They are *not* removed from the outputs, so the time series keep their original length and timing:
 
 - The optimally combined data contain the observed values at every volume.
-- The ICA mixing matrix (``desc-ICA_mixing.tsv``) contains the fitted ICA values at retained volumes.
+- The ICA mixing matrix (``model-tedana_param-mixing_timeseries.tsv``) contains the fitted ICA values at retained volumes.
   At censored volumes it contains estimates obtained by regressing those volumes onto the component maps
   that were estimated from the retained volumes (analogous to the second stage of dual regression).
   These are not values that the ICA itself produced.
@@ -110,7 +110,7 @@ They are *not* removed from the outputs, so the time series keep their original 
   The accepted and rejected time series there are model estimates.
   **None of these are valid observations, and censored volumes must still be excluded from downstream
   analyses**, including any temporal filtering.
-- The PCA mixing matrix (``desc-PCA_mixing.tsv``) has ``n/a`` at censored volumes.
+- The PCA mixing matrix (``model-tedana+PCA_param-mixing_timeseries.tsv``) has ``n/a`` at censored volumes.
 
 Which volumes were censored is recorded in ``desc-censoring_timeseries.tsv``
 (with a JSON sidecar summarizing the censoring and the projection), and ``ica_reclassify`` reuses it automatically.
