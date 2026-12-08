@@ -603,7 +603,9 @@ def test_integration_four_echo_external_regressors_censoring(
     ]
     assert correlation_columns
     assert np.isfinite(metrics_table[correlation_columns].to_numpy()).all()
-    assert op.isfile(op.join(out_dir, "figures", "desc-externalRegressorCorrelations_metrics.svg"))
+    assert op.isfile(
+        op.join(out_dir, "figures", "model-tedana_desc-externalRegressorCorrelations_metrics.svg"),
+    )
     assert op.isfile(op.join(out_dir, "figures", "desc-externalRegressors_timeseries.svg"))
     assert op.isfile(op.join(out_dir, "desc-censoring_timeseries.tsv"))
 
@@ -714,8 +716,9 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
     # which is skipped here
     unexpected_files.append("desc-confounds_timeseries.tsv")
     # mixing_static is the name of the provided mixing matrix
-    # When rerun in the same directory, report_old is a backup of the immediately previous report
-    extra_expected_files = ["desc_ICA_mixing_static.tsv", "report_old.txt"]
+    # When rerun in the same directory, boilerplate_old is a backup of the immediately previous
+    # boilerplate
+    extra_expected_files = ["desc_ICA_mixing_static.tsv", "boilerplate_old.txt"]
     check_integration_outputs(
         fn,
         out_dir,
