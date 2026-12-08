@@ -92,6 +92,8 @@ def test_make_adaptive_mask(caplog):
     # Dropout: bad bad bad (0)
     # Decay: good good good (3)
     data[idx + 5, :, :] = np.array([1, 0.9, -1])[:, None]
+    # Add a small fluctuation, because constant echoes are always bad
+    data[idx : idx + 6, :, ::2] += 0.01
 
     # Simulating 5 echo data to test the n_independent_echos parameter
     data5 = np.concatenate(
@@ -139,10 +141,10 @@ def test_make_adaptive_mask(caplog):
     assert adaptive_mask[idx + 3] == 1
     assert adaptive_mask[idx + 4] == 3
     assert adaptive_mask[idx + 5] == 2
-    assert mask.sum() == 60985  # This method can't flag first echo as bad
+    assert mask.sum() == 60946  # Only constant or non-positive values make the first echo bad
     vals, counts = np.unique(adaptive_mask, return_counts=True)
     assert np.allclose(vals, np.array([0, 1, 2, 3]))
-    assert np.allclose(counts, np.array([969, 4366, 5974, 50645]))
+    assert np.allclose(counts, np.array([1008, 4336, 5970, 50640]))
 
     # Dropout and decay methods combined
     mask, adaptive_mask = utils.make_adaptive_mask(
@@ -199,10 +201,10 @@ def test_make_adaptive_mask(caplog):
     assert adaptive_mask[idx + 3] == 3
     assert adaptive_mask[idx + 4] == 3
     assert adaptive_mask[idx + 5] == 2
-    assert mask.sum() == 60985
+    assert mask.sum() == 60946
     vals, counts = np.unique(adaptive_mask, return_counts=True)
     assert np.allclose(vals, np.array([0, 1, 2, 3]))
-    assert np.allclose(counts, np.array([969, 1412, 1196, 58377]))
+    assert np.allclose(counts, np.array([1008, 1390, 1189, 58367]))
     assert "No methods provided for adaptive mask generation." in caplog.text
 
     # testing n_independent_echos
@@ -223,13 +225,13 @@ def test_make_adaptive_mask(caplog):
     assert adaptive_mask[idx + 3] == 1
     assert adaptive_mask[idx + 4] == 5
     assert adaptive_mask[idx + 5] == 2
-    assert mask.sum() == 60985  # This method can't flag first echo as bad
+    assert mask.sum() == 60946  # Only constant or non-positive values make the first echo bad
     vals, counts = np.unique(adaptive_mask, return_counts=True)
     assert np.allclose(vals, np.array([0, 1, 2, 5]))
-    assert np.allclose(counts, np.array([969, 4366, 5974, 50645]))
-    # 4366 + 5973 = 10399 (i.e. voxels with 1 or 2 good echoes are flagged here)
+    assert np.allclose(counts, np.array([1008, 4336, 5970, 50640]))
+    # 4336 + 5970 = 10306 (i.e. voxels with 1 or 2 good echoes are flagged here)
     assert (
-        "10340 voxels (17.0%) have fewer than 3.0 good voxels. "
+        "10306 voxels (16.9%) have fewer than 3.0 good voxels. "
         "These voxels will be used in all analyses, "
         "but might not include 3 independent echo measurements."
     ) in caplog.text
@@ -242,7 +244,7 @@ def test_make_adaptive_mask(caplog):
     )
 
     assert (
-        "10340 voxels (17.0%) have fewer than 3.0 good voxels. "
+        "10306 voxels (16.9%) have fewer than 3.0 good voxels. "
         "The degrees of freedom for fits across echoes will remain 4 even if "
         "there might be fewer independent echo measurements."
     ) in caplog.text
@@ -318,6 +320,23 @@ def test_smoke_get_spectrum():
     spectrum, freqs = utils.get_spectrum(data, tr)
     assert spectrum is not None
     assert freqs is not None
+
+
+@pytest.mark.parametrize("n_vols", [99, 100])
+def test_get_spectrum_frequencies(n_vols):
+    """The frequencies match the series length, whether it is even or odd."""
+    tr = 2.0
+    # A sinusoid at one of the FFT's frequencies: 20 cycles in the run
+    freq = 20 / (n_vols * tr)
+    data = np.sin(2 * np.pi * freq * np.arange(n_vols) * tr)
+
+    spectrum, freqs = utils.get_spectrum(data, tr)
+    np.testing.assert_allclose(freqs, np.fft.rfftfreq(n_vols, tr))
+    np.testing.assert_allclose(spectrum, np.abs(np.fft.rfft(data)) ** 2)
+    assert freqs[np.argmax(spectrum)] == pytest.approx(freq)
+
+    # The Lomb-Scargle grid used with censoring is the same, without the zero frequency
+    np.testing.assert_allclose(utils.lomb_scargle_frequencies(n_vols, tr), freqs[1:])
 
 
 def test_smoke_threshold_map():
@@ -477,6 +496,30 @@ def test_load_mask_falls_back_to_compute_epi_mask(monkeypatch):
     assert out_adaptive_mask is None
 
 
+@pytest.mark.parametrize(
+    ("n_vols", "tr", "expected"),
+    [
+        (70, 2.0, 2),  # 140 s
+        (75, 2.0, 3),  # 150 s
+        (300, 2.0, 6),  # 600 s
+        (750, 0.8, 6),  # same duration, different TR
+        (750, np.float32(1.4), 9),  # 1050 s, but the float32 product is just below
+    ],
+)
+def test_get_legendre_dtrank(n_vols, tr, expected):
+    """Ensure that the number of polynomials follows AFNI's duration rule."""
+    assert utils.get_legendre_dtrank(n_vols, tr) == expected
+
+
+def test_get_legendre_dtrank_fails():
+    """Ensure that missing TRs and TRs in milliseconds raise errors."""
+    with pytest.raises(ValueError, match="The TR must be provided"):
+        utils.get_legendre_dtrank(100, None)
+
+    with pytest.raises(ValueError, match="Check that the TR"):
+        utils.get_legendre_dtrank(100, 2000.0)
+
+
 def test_create_legendre_polynomial_basis_set():
     """Checking that accurate Legendre polynomials are created."""
 
@@ -547,6 +590,25 @@ def test_detrend_legendre():
 
     with pytest.raises(ValueError):
         utils.detrend_legendre(data[:, :3], order=2)
+
+
+def test_detrend_legendre_sample_mask():
+    """With censoring, the polynomials span every volume and are fit to the retained ones."""
+    n_vols = 100
+    rng = np.random.default_rng(0)
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[0, 1, 50, 99]] = False
+    t = np.linspace(-1, 1, n_vols)
+    data = 100 + 5 * t[None, :] + rng.standard_normal((20, n_vols))
+
+    detrended, basis = utils.detrend_legendre(data[:, sample_mask], 2, sample_mask=sample_mask)
+    assert basis.shape == (n_vols, 3)
+    np.testing.assert_allclose(basis, utils.create_legendre_polynomial_basis_set(n_vols, 3))
+    demeaned = detrended - detrended.mean(axis=1, keepdims=True)
+    assert np.allclose(demeaned @ basis[sample_mask], 0, atol=1e-8)
+
+    with pytest.raises(ValueError, match="retains 96 volumes"):
+        utils.detrend_legendre(data, 2, sample_mask=sample_mask)
 
 
 def test_check_te_values(caplog):
@@ -818,6 +880,22 @@ def test_setup_censoring():
     assert fit_sample_mask is None
 
 
+def test_select_data():
+    """Voxels and volumes are selected together from 2D and 3D data."""
+    data = np.arange(4 * 3 * 5).reshape(4, 3, 5)
+    mask = np.array([1, 0, 1, 1])
+    sample_mask = np.array([True, False, True, True, False])
+    voxels = [0, 2, 3]
+    volumes = [0, 2, 3]
+
+    selected = utils.select_data(data, mask, sample_mask)
+    np.testing.assert_array_equal(selected, data[voxels][:, :, volumes])
+    selected = utils.select_data(data[:, 0, :], mask, sample_mask)
+    np.testing.assert_array_equal(selected, data[voxels, 0, :][:, volumes])
+    np.testing.assert_array_equal(utils.select_data(data, mask), data[voxels])
+    np.testing.assert_array_equal(utils.select_data(data[:, 0, :], mask), data[voxels, 0, :])
+
+
 def test_make_censoring_table():
     """The censoring table maps post-dummy volumes to input volumes and times."""
     sample_mask = np.array([True, False, False, True, True])
@@ -835,6 +913,45 @@ def test_make_censoring_table():
 
     table = utils.make_censoring_table(sample_mask, tr=None)
     assert table["time"].isna().all()
+
+
+def test_make_censoring_regressors():
+    """Each censored volume gets its own one-hot column."""
+    sample_mask = np.array([True, False, False, True, False])
+    regressors = utils.make_censoring_regressors(sample_mask)
+    assert list(regressors.columns) == [
+        "censored_volume_00",
+        "censored_volume_01",
+        "censored_volume_02",
+    ]
+    np.testing.assert_array_equal(
+        regressors.to_numpy(),
+        [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 1]],
+    )
+
+    # Nothing censored: no columns, but still one row per volume
+    assert utils.make_censoring_regressors(np.ones(5, dtype=bool)).shape == (5, 0)
+
+    # Names are padded so that they sort in temporal order
+    columns = list(utils.make_censoring_regressors(np.arange(120) >= 101).columns)
+    assert columns[0] == "censored_volume_000"
+    assert columns[-1] == "censored_volume_100"
+    assert columns == sorted(columns)
+
+
+def test_make_censoring_regressors_equivalent_to_dropping_volumes():
+    """Regressing out the one-hot columns gives the same betas as dropping the volumes."""
+    rng = np.random.default_rng(0)
+    sample_mask = np.ones(40, dtype=bool)
+    sample_mask[[3, 4, 20, 39]] = False
+    design = np.column_stack([np.ones(40), rng.standard_normal((40, 2))])
+    data = rng.standard_normal(40)
+    data[~sample_mask] += 1000
+
+    expected = np.linalg.lstsq(design[sample_mask], data[sample_mask], rcond=None)[0]
+    regressors = utils.make_censoring_regressors(sample_mask).to_numpy()
+    betas = np.linalg.lstsq(np.column_stack([design, regressors]), data, rcond=None)[0]
+    np.testing.assert_allclose(betas[:3], expected)
 
 
 @pytest.mark.parametrize(
@@ -1093,6 +1210,22 @@ def test_make_adaptive_mask_user_adaptive_mask():
 
     with pytest.raises(ValueError, match="between 0 and the number of echoes"):
         utils.make_adaptive_mask(data, adaptive_mask=user_adaptive_mask + n_echos)
+
+
+def test_make_adaptive_mask_constant_echoes():
+    """Echoes that do not change over time should be considered bad."""
+    data = np.random.default_rng(0).uniform(100, 200, size=(4, 4, 10))
+    data[1, :, :] = np.array([400, 300, 200, 100])[:, None]  # every echo is constant
+    data[2, 3, :] = 100  # only the last echo is constant
+    data[3, 0, :] = 100  # only the first echo is constant
+
+    mask, adaptive_mask = utils.make_adaptive_mask(data, methods=["none"])
+    np.testing.assert_array_equal(adaptive_mask, [4, 0, 3, 0])
+    np.testing.assert_array_equal(mask, [True, False, True, False])
+
+    # A single volume cannot change over time, so it should not be flagged
+    _, adaptive_mask = utils.make_adaptive_mask(data[..., :1], methods=["none"])
+    np.testing.assert_array_equal(adaptive_mask, [4, 4, 4, 4])
 
 
 def test_is_adaptive_mask():

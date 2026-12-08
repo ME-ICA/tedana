@@ -16,6 +16,7 @@ from tedana import reporting
 from tedana.reporting import html_report
 from tedana.tests.test_external_metrics import sample_mixing_matrix
 from tedana.tests.test_selection_utils import sample_selector
+from tedana.tests.utils import make_test_output_dir
 
 
 def test_smoke_trim_edge_zeros():
@@ -440,6 +441,38 @@ def test_generate_qc_card_omits_decay_when_absent():
     )
     assert "Decay model" not in [section["title"] for section in sections]
     assert "Mean T2*" not in _qc_card_labels(sections)
+    assert "Temporal censoring" not in [section["title"] for section in sections]
+
+
+def test_generate_qc_card_censoring_section():
+    """A censored run gets a censoring section built from the censoring JSON."""
+    component_table = pd.DataFrame({"classification": ["accepted"], "variance explained": [100.0]})
+    censoring = {
+        "NumberOfVolumes": 100,
+        "NumberOfRetainedVolumes": 90,
+        "NumberOfCensoredVolumes": 10,
+        "CensoredFraction": 0.1,
+        "LongestCensoredRun": 4,
+        "ProjectionMapsConditionNumber": 21.5,
+        "RetainedProjectionCorrelation": [0.99, 0.95, 0.999],
+    }
+    sections = html_report._generate_qc_card(
+        component_table=component_table,
+        cross_comp_metrics_dict={},
+        decay_metrics_dict=None,
+        kappa_elbow=None,
+        rho_elbow=None,
+        n_vols=100,
+        n_comps=1,
+        tree_node_count=None,
+        censoring_dict=censoring,
+    )
+    assert sections[-1]["title"] == "Temporal censoring"
+    labels = _qc_card_labels(sections)
+    assert labels["Volumes"] == "90 retained | 10 censored (10.0%)"
+    assert labels["Longest censored run"] == "4"
+    assert labels["Projection condition number"] == "21.5"
+    assert labels["Projection vs. fitted correlation"] == "min 0.950 | median 0.990"
 
 
 def test_update_template_bokeh_renders_qc_card_sections(tmp_path):
@@ -521,3 +554,310 @@ def test_update_template_bokeh_no_pca_tab(tmp_path):
 
     assert 'id="pane-pca"' not in body
     assert 'id="tab-pca"' not in body
+
+
+def _orthogonal_decomposition(n_vols=60, n_comps=4, n_voxels=20, seed=0):
+    """Build data from zero-mean, orthogonal component time series plus orthogonal noise."""
+    rng = np.random.default_rng(seed)
+    raw = rng.standard_normal((n_vols, n_comps + n_voxels))
+    raw -= raw.mean(axis=0)
+    basis, _ = np.linalg.qr(raw)
+    mixing = basis[:, :n_comps]
+    noise = basis[:, n_comps:].T
+    betas = rng.standard_normal((n_voxels, n_comps))
+    data = betas.dot(mixing.T) + 0.5 * noise + 10  # Constant offset is removed
+    return data, mixing
+
+
+def test_calculate_variance_explained_maps_orthogonal():
+    """With orthogonal components, the accepted, rejected, and unmodeled maps sum to 100."""
+    data, mixing = _orthogonal_decomposition()
+    # One voxel with no variance, and one fully explained by the components
+    data[0, :] = 5
+    data[1, :] = mixing.dot([1, -2, 0.5, 3])
+    component_table = pd.DataFrame(
+        {"classification": ["accepted", "rejected", "accepted", "rejected"]}
+    )
+
+    maps = reporting.quality_metrics.calculate_variance_explained_maps(
+        data,
+        mixing,
+        component_table,
+    )
+
+    assert set(maps) == {"total", "accepted", "rejected", "unmodeled"}
+    for values in maps.values():
+        assert values.shape == (data.shape[0],)
+        assert np.all(values >= 0)
+        assert np.all(values <= 100 + 1e-8)
+        assert values[0] == 0
+
+    np.testing.assert_allclose(maps["unmodeled"][1:], 100 - maps["total"][1:], atol=1e-8)
+    np.testing.assert_allclose(maps["total"][1], 100)
+    np.testing.assert_allclose(
+        (maps["accepted"] + maps["rejected"] + maps["unmodeled"])[1:],
+        100,
+    )
+
+    # Variance explained by the full model matches R-squared from a direct fit
+    dmdata = data[2:] - data[2:].mean(axis=1, keepdims=True)
+    resid = dmdata - dmdata.dot(mixing).dot(mixing.T)
+    r2 = 100 * (1 - (resid**2).sum(axis=1) / (dmdata**2).sum(axis=1))
+    np.testing.assert_allclose(maps["total"][2:], r2)
+
+
+def test_calculate_variance_explained_maps_no_table():
+    """Without a component table, only the total map is calculated."""
+    data, mixing = _orthogonal_decomposition()
+    maps = reporting.quality_metrics.calculate_variance_explained_maps(data, mixing)
+    assert set(maps) == {"total"}
+
+
+def _varexp_io_generator(tmp_path, n_voxels):
+    """Make an OutputGenerator over a small 3D grid whose mask has ``n_voxels`` voxels."""
+    from tedana.io import OutputGenerator
+
+    mask_arr = np.zeros((4, 4, 4), dtype=np.int16)
+    mask_arr.flat[:n_voxels] = 1
+    mask_img = nb.Nifti1Image(mask_arr, np.eye(4))
+    io_generator = OutputGenerator(mask_img, out_dir=str(tmp_path))
+    io_generator.mask = mask_img
+    io_generator.save_file(mask_arr[mask_arr > 0], "adaptive mask img")
+    return io_generator
+
+
+@pytest.mark.parametrize("include_pca", [True, False])
+def test_write_and_plot_variance_explained_maps(tmp_path, include_pca):
+    """The maps are written in percent, and only maps from this run are plotted."""
+    data, mixing = _orthogonal_decomposition(n_voxels=40)
+    io_generator = _varexp_io_generator(tmp_path, n_voxels=data.shape[0])
+    # Restrict to a subset of the voxels, as the workflow does with the denoising mask
+    mask = np.ones(data.shape[0], dtype=bool)
+    mask[:5] = False
+    component_table = pd.DataFrame(
+        {"classification": ["accepted", "rejected", "accepted", "rejected"]}
+    )
+    if include_pca:
+        # The rejected PCA component should be excluded from the PCA map
+        pca_mixing = np.column_stack([mixing[:, :2], mixing[:, 2:].sum(axis=1)])
+        io_generator.save_file(pd.DataFrame(pca_mixing), "PCA mixing tsv")
+        io_generator.save_file(
+            pd.DataFrame({"classification": ["accepted", "accepted", "rejected"]}),
+            "PCA metrics tsv",
+        )
+
+    reporting.quality_metrics.write_variance_explained_maps(
+        data_optcom=data,
+        mixing=mixing,
+        component_table=component_table,
+        mask=mask,
+        io_generator=io_generator,
+        include_pca=include_pca,
+    )
+
+    ica_keys = [
+        "ICA varexp img",
+        "ICA accepted varexp img",
+        "ICA rejected varexp img",
+        "ICA unmodeled varexp img",
+    ]
+    expected_keys = ica_keys + (["PCA varexp img"] if include_pca else [])
+    for key in expected_keys:
+        values = nb.load(io_generator.get_name(key)).get_fdata().ravel()[: data.shape[0]]
+        assert np.all(values[:5] == 0)
+        assert np.all(values[5:] >= 0)
+        assert np.all(values[5:] <= 100 + 1e-4)
+
+    assert ("PCA varexp img" in io_generator.registry) == include_pca
+
+    if include_pca:
+        expected = reporting.quality_metrics.calculate_variance_explained_maps(
+            data[mask],
+            mixing[:, :2],
+        )["total"]
+        pca_map = nb.load(io_generator.get_name("PCA varexp img")).get_fdata().ravel()
+        np.testing.assert_allclose(pca_map[5 : data.shape[0]], expected, rtol=1e-5)
+
+    reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
+
+    figures = tmp_path / "figures"
+    for desc in ("ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
+        svg = (figures / f"desc-{desc}_stat-varexp_statmap.svg").read_text()
+        # Colorbar ticks are integers, not nilearn's default "%.2g" (which gives "1e+02")
+        assert "<!-- 100 -->" in svg
+        assert "1e+02" not in svg
+
+    assert (figures / "desc-PCA_stat-varexp_statmap.svg").exists() == include_pca
+
+
+def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
+    """Maps that are only in the original run's registry are not plotted (ica_reclassify)."""
+    from tedana.io import OutputGenerator
+
+    data, _ = _orthogonal_decomposition(n_voxels=40)
+    orig_dir = tmp_path / "orig"
+    orig_dir.mkdir()
+    orig_generator = _varexp_io_generator(orig_dir, n_voxels=data.shape[0])
+    values = np.linspace(0, 100, data.shape[0])
+    for key in ("PCA varexp img", "ICA varexp img"):
+        orig_generator.save_file(values, key)
+
+    new_dir = tmp_path / "reclassify"
+    io_generator = OutputGenerator(
+        orig_generator.mask,
+        out_dir=str(new_dir),
+        old_registry={"root": str(orig_dir), **orig_generator.registry},
+    )
+    io_generator.mask = orig_generator.mask
+    io_generator.save_file(values, "ICA varexp img")
+
+    reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
+
+    figures = [path.name for path in (new_dir / "figures").iterdir()]
+    assert figures == ["desc-ICA_stat-varexp_statmap.svg"]
+
+
+def test_write_variance_explained_maps_censoring():
+    """With a sample mask, the maps describe the retained volumes only."""
+    test_dir = make_test_output_dir("variance-explained-maps-censoring")
+    data, mixing = _orthogonal_decomposition(n_voxels=40)
+    n_vols = data.shape[1]
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[2, 3, n_vols - 1]] = False
+    data[:, ~sample_mask] += 1e4
+    component_table = pd.DataFrame(
+        {"classification": ["accepted", "rejected", "accepted", "rejected"]}
+    )
+    io_generator = _varexp_io_generator(test_dir, n_voxels=data.shape[0])
+
+    # As in the workflow, the PCA mixing matrix is n/a at censored volumes
+    pca_mixing = mixing.copy()
+    pca_mixing[~sample_mask, :] = np.nan
+    io_generator.save_file(pd.DataFrame(pca_mixing), "PCA mixing tsv")
+    io_generator.save_file(
+        pd.DataFrame({"classification": ["accepted"] * mixing.shape[1]}),
+        "PCA metrics tsv",
+    )
+
+    reporting.quality_metrics.write_variance_explained_maps(
+        data_optcom=data,
+        mixing=mixing,
+        component_table=component_table,
+        mask=np.ones(data.shape[0], dtype=bool),
+        io_generator=io_generator,
+        sample_mask=sample_mask,
+    )
+
+    expected = reporting.quality_metrics.calculate_variance_explained_maps(
+        data[:, sample_mask],
+        mixing[sample_mask, :],
+        component_table,
+    )
+    for key, label in (
+        ("ICA varexp img", "total"),
+        ("ICA accepted varexp img", "accepted"),
+        ("ICA rejected varexp img", "rejected"),
+        ("ICA unmodeled varexp img", "unmodeled"),
+        ("PCA varexp img", "total"),
+    ):
+        values = nb.load(io_generator.get_name(key)).get_fdata().ravel()[: data.shape[0]]
+        np.testing.assert_allclose(values, expected[label], rtol=1e-5, err_msg=key)
+
+
+def test_update_template_bokeh_ica_variance_maps(tmp_path):
+    """The ICA variance explained maps appear in the ICA tab without creating a PCA tab."""
+    figures = tmp_path / "figures"
+    figures.mkdir()
+    for desc in ("ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
+        (figures / f"desc-{desc}_stat-varexp_statmap.svg").touch()
+
+    body = _render_body(tmp_path)
+
+    assert "ICA variance explained maps" in body
+    ica_pane = body[body.index('id="pane-ica"') : body.index('id="pane-carpet"')]
+    # One button per map switches a single image, which starts on the full ICA map
+    for desc in ("ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
+        assert f'id="varexpButton{desc}"' in ica_pane
+        assert f'data-src="./figures/desc-{desc}_stat-varexp_statmap.svg"' in ica_pane
+
+    assert ica_pane.count('id="imgVarexpPlot"') == 1
+    assert 'src="./figures/desc-ICA_stat-varexp_statmap.svg"' in ica_pane
+    assert re.search(r'id="varexpButtonICA"[^>]*aria-pressed="true"', ica_pane)
+    assert re.search(r'id="varexpButtonICARejected"[^>]*aria-pressed="false"', ica_pane)
+    assert "function updateVarexpPlot" in body
+
+    assert 'id="pane-pca"' not in body
+
+
+def test_update_template_bokeh_ica_variance_maps_skips_missing(tmp_path):
+    """Buttons are only shown for maps that exist."""
+    figures = tmp_path / "figures"
+    figures.mkdir()
+    for desc in ("ICA", "ICAUnmodeled"):
+        (figures / f"desc-{desc}_stat-varexp_statmap.svg").touch()
+
+    body = _render_body(tmp_path)
+
+    assert 'id="varexpButtonICA"' in body
+    assert 'id="varexpButtonICAUnmodeled"' in body
+    assert 'id="varexpButtonICAAccepted"' not in body
+    assert 'id="varexpButtonICARejected"' not in body
+
+
+def test_update_template_bokeh_pca_variance_map_only(tmp_path):
+    """A PCA variance explained map alone creates the PCA tab, without the maPCA figures."""
+    figures = tmp_path / "figures"
+    figures.mkdir()
+    (figures / "desc-PCA_stat-varexp_statmap.svg").touch()
+
+    body = _render_body(tmp_path)
+
+    assert 'id="pane-pca"' in body
+    assert 'id="pcaVarexpMap"' in body
+    assert 'id="pcaCriteriaPlot"' not in body
+    assert "ICA variance explained maps" not in body
+
+
+def test_plot_variance_explained_maps_share_slices(tmp_path, monkeypatch):
+    """All variance explained maps are drawn on the same slices, chosen from the base mask."""
+    from tedana.io import OutputGenerator
+    from tedana.reporting import static_figures
+
+    rng = np.random.default_rng(0)
+    mask_arr = np.zeros((12, 12, 12), dtype=np.int16)
+    mask_arr[2:10, 2:10, 2:10] = 1
+    mask_img = nb.Nifti1Image(mask_arr, np.eye(4))
+    io_generator = OutputGenerator(mask_img, out_dir=str(tmp_path))
+    io_generator.mask = mask_img
+
+    # Maps with very different spatial patterns, which nilearn would otherwise slice differently
+    n_voxels = int(mask_arr.sum())
+    for key, _ in static_figures.VARIANCE_EXPLAINED_FIGURES:
+        values = np.zeros(n_voxels)
+        hot = rng.choice(n_voxels, size=5, replace=False)
+        values[hot] = 100
+        io_generator.save_file(values, key)
+
+    from nilearn.plotting.displays import MosaicSlicer
+
+    # Record the slices of every mosaic display that a map is drawn on
+    drawn = []
+    original_add_overlay = MosaicSlicer.add_overlay
+
+    def _record(self, *args, **kwargs):
+        drawn.append({d: tuple(float(c) for c in cs) for d, cs in self.cut_coords.items()})
+        return original_add_overlay(self, *args, **kwargs)
+
+    monkeypatch.setattr(MosaicSlicer, "add_overlay", _record)
+
+    static_figures.plot_variance_explained_maps(io_generator=io_generator)
+
+    assert len(drawn) == len(static_figures.VARIANCE_EXPLAINED_FIGURES)
+    assert all(slices == drawn[0] for slices in drawn)
+
+    # The mask spans voxels 2-9 in each direction, and the affine is the identity, so the
+    # slices are evenly spaced strictly inside that range
+    expected = tuple(float(c) for c in np.linspace(2, 9, 9)[1:-1])
+    assert drawn[0] == {"x": expected, "y": expected, "z": expected}
+    for _, name in static_figures.VARIANCE_EXPLAINED_FIGURES:
+        assert (tmp_path / "figures" / f"{name}.svg").exists()

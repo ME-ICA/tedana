@@ -11,7 +11,11 @@ import pytest
 from tedana import utils
 from tedana.io import load_json
 from tedana.metrics import external
-from tedana.tests.utils import data_for_testing_info, download_test_data
+from tedana.tests.utils import (
+    data_for_testing_info,
+    download_test_data,
+    make_test_output_dir,
+)
 
 THIS_DIR = op.dirname(op.abspath(__file__))
 LGR = logging.getLogger("GENERAL")
@@ -156,7 +160,7 @@ def sample_comptable(n_components):
     return pd.DataFrame(data={"Component": row_vals})
 
 
-def sample_detrend_regressors(n_vols, dtrank=None):
+def sample_detrend_regressors(n_vols, dtrank):
     """
     Creates Legendre polynomial detrending regressors.
 
@@ -164,9 +168,8 @@ def sample_detrend_regressors(n_vols, dtrank=None):
     ----------
     n_vols: :obj:`int`
         The number of volumes or time points for the regressors
-    dtrank : :obj:`int` or None
+    dtrank : :obj:`int`
         The rank (number) of detrending regressors to create
-        Automatically calculate if None (default)
 
     Returns
     -------
@@ -441,6 +444,70 @@ def test_load_validate_external_regressors_smoke():
     )
 
 
+def _single_f_model_config(statistic="F"):
+    """Make a config with one model that uses every regressor."""
+    return [
+        {
+            "regress_ID": "nuisance",
+            "detrend": True,
+            "statistic": statistic,
+            "regressors": ["^.*$"],
+        }
+    ]
+
+
+def test_load_validate_external_regressors_constant_after_censoring():
+    """F-test regressors that only vary at censored volumes raise an informative error."""
+    test_dir = make_test_output_dir("external-regressors-constant-after-censoring")
+    n_vols, dummy_scans = 40, 2
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[10, 11]] = False
+    rng = np.random.default_rng(0)
+    regressors = pd.DataFrame(
+        {
+            "motion": rng.standard_normal(n_vols + dummy_scans),
+            "task": np.zeros(n_vols + dummy_scans),
+        }
+    )
+    # The only event is during the censored volumes
+    regressors.loc[[10 + dummy_scans, 11 + dummy_scans], "task"] = 1
+    fname = str(test_dir / "regressors.tsv")
+    regressors.to_csv(fname, sep="\t", index=False)
+
+    def _load(statistic="F", sample_mask=None):
+        return external.load_validate_external_regressors(
+            external_regressors=fname,
+            external_regressor_config=_single_f_model_config(statistic),
+            n_vols=n_vols,
+            dummy_scans=dummy_scans,
+            sample_mask=sample_mask,
+        )
+
+    with pytest.raises(
+        external.RegressError,
+        match=r"'nuisance' model are constant across the volumes retained.*\['task'\]",
+    ):
+        _load(sample_mask=sample_mask)
+
+    # The same regressors are valid without censoring, or if part of the event is retained
+    _load()
+    sample_mask[11] = True
+    _load(sample_mask=sample_mask)
+
+    # Correlation-based models do not need every regressor to vary
+    sample_mask[11] = False
+    _load(statistic="max_RP_corr", sample_mask=sample_mask)
+
+
+def test_check_regressors_vary_without_censoring():
+    """Constant regressors are also identified when nothing is censored."""
+    regressors = pd.DataFrame({"motion": np.arange(10.0), "flat": np.full(10, 0.1)})
+    config = _single_f_model_config()
+    config[0]["regressors"] = ["flat", "motion"]
+    with pytest.raises(external.RegressError, match=r"constant across all volumes.*\['flat'\]"):
+        external.check_regressors_vary(regressors, config)
+
+
 # fit_regressors
 # --------------
 
@@ -460,10 +527,14 @@ def test_fit_regressors(caplog):
     mixing = sample_mixing_matrix()
 
     # Running with external_regressor_config["detrend"] is True,
-    #  which results in 1 detrending regressor
+    #  which results in 3 detrending regressors for a 150 s run (75 volumes with a 2 s TR)
     component_table = sample_comptable(mixing.shape[1])
     component_table = external.fit_regressors(
-        component_table, external_regressors, external_regressor_config_expanded, mixing
+        component_table,
+        external_regressors,
+        external_regressor_config_expanded,
+        mixing,
+        tr=2.0,
     )
 
     # Contents will be valided in fit_mixing_to_regressors so just checking column labels here
@@ -485,19 +556,23 @@ def test_fit_regressors(caplog):
 
     assert (
         "External regressors fit for nuisance includes detrending "
-        "with 1 Legendre Polynomial regressors" in caplog.text
+        "with 3 Legendre Polynomial regressors" in caplog.text
     )
 
     caplog.clear()
-    # Running with external_regressor_config["detrend"]=3, which results in 3 detrending regressors
-    external_regressor_config[1]["detrend"] = 3
+    # Running with external_regressor_config["detrend"]=4, which results in 4 detrending regressors
+    external_regressor_config[1]["detrend"] = 4
     component_table = sample_comptable(mixing.shape[1])
     component_table = external.fit_regressors(
-        component_table, external_regressors, external_regressor_config_expanded, mixing
+        component_table,
+        external_regressors,
+        external_regressor_config_expanded,
+        mixing,
+        tr=2.0,
     )
     assert (
         "External regressors fit for task includes detrending "
-        "with 3 Legendre Polynomial regressors" in caplog.text
+        "with 4 Legendre Polynomial regressors" in caplog.text
     )
 
     caplog.clear()
@@ -506,7 +581,11 @@ def test_fit_regressors(caplog):
     external_regressor_config[0]["detrend"] = 0
     component_table = sample_comptable(mixing.shape[1])
     component_table = external.fit_regressors(
-        component_table, external_regressors, external_regressor_config_expanded, mixing
+        component_table,
+        external_regressors,
+        external_regressor_config_expanded,
+        mixing,
+        tr=2.0,
     )
     assert (
         "External regressor for nuisance fitted without detrending fMRI time series. "
@@ -550,6 +629,63 @@ def test_fit_regressors(caplog):
     assert np.all(component_table_rp["max_rp_corr motion model"] <= 1)
 
 
+@pytest.mark.parametrize(
+    ("n_vols", "tr", "expected"),
+    [
+        (750, 0.8, 6),
+        (400, 1.5, 6),
+        (300, 2.0, 6),
+        (200, 3.0, 6),
+        (200, 2.0, 4),
+    ],
+)
+def test_fit_regressors_detrend_from_duration(caplog, n_vols, tr, expected):
+    """Ensure that "detrend": true depends on the run's duration and not its TR."""
+    caplog.set_level(logging.INFO)
+    rng = np.random.default_rng(0)
+    external.fit_regressors(
+        sample_comptable(3),
+        pd.DataFrame({"reg": rng.standard_normal(n_vols)}),
+        _detrend_config(True),
+        rng.standard_normal((n_vols, 3)),
+        tr=tr,
+    )
+    assert f"with {expected} Legendre Polynomial regressors" in caplog.text
+
+
+def test_fit_regressors_detrend_requires_tr():
+    """Ensure that the TR is only required when "detrend" is true."""
+    rng = np.random.default_rng(0)
+    regressors = pd.DataFrame({"reg": rng.standard_normal(100)})
+    mixing = rng.standard_normal((100, 3))
+
+    with pytest.raises(ValueError, match="The TR must be provided"):
+        external.fit_regressors(sample_comptable(3), regressors, _detrend_config(True), mixing)
+
+    for detrend in (False, 3):
+        component_table = external.fit_regressors(
+            sample_comptable(3),
+            regressors,
+            _detrend_config(detrend),
+            mixing,
+        )
+        assert "Fstat drift model" in component_table.columns
+
+
+def _detrend_config(detrend):
+    """Return a single-regressor F-test configuration with the requested detrending."""
+    return [
+        {
+            "regress_ID": "drift",
+            "info": "detrending test",
+            "report": "detrending test",
+            "detrend": detrend,
+            "statistic": "F",
+            "regressors": ["reg"],
+        }
+    ]
+
+
 # fit_mixing_to_regressors
 # --------------
 
@@ -570,10 +706,9 @@ def test_fit_mixing_to_regressors(caplog):
     )
     mixing = sample_mixing_matrix()
 
-    detrend_regressors = sample_detrend_regressors(n_vols, dtrank=None)
+    # Running with 1 detrending regressor (i.e., only removing the mean)
+    detrend_regressors = sample_detrend_regressors(n_vols, dtrank=1)
 
-    # Running with external_regressor_config["detrend"] is True,
-    #  which results in 1 detrending regressor
     component_table = sample_comptable(mixing.shape[1])
 
     for config_idx in range(2):
@@ -820,7 +955,7 @@ class TestFitMaxRpCorrToRegressors:
             "detrend": False,
             "statistic": "max_rp_corr",
         }
-        legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=None)
+        legendre_arr = utils.create_legendre_polynomial_basis_set(n_vols, dtrank=1)
         detrend_regressors = pd.DataFrame(
             legendre_arr, columns=[f"baseline {i}" for i in range(legendre_arr.shape[1])]
         )
@@ -954,3 +1089,201 @@ class TestCalculateMaxRpCorr:
         regressors = rng.standard_normal((100, 6))
         with pytest.raises(TypeError):
             external.calculate_max_rp_corr(mixing, regressors)  # positional not allowed
+
+
+# Temporal censoring
+# ------------------
+
+
+def _censored_mask(n_vols):
+    """Censor a block and some scattered volumes."""
+    sample_mask = np.ones(n_vols, dtype=bool)
+    sample_mask[[3, 4, 5, 20, n_vols - 1]] = False
+    return sample_mask
+
+
+def _f_inputs():
+    """External regressors, expanded config, and a random mixing matrix for F-test fits."""
+    external_regressors, n_vols = sample_external_regressors()
+    external_regressors, config = external.validate_extern_regress(
+        external_regressors=external_regressors,
+        external_regressor_config=sample_external_regressor_config(),
+        n_vols=n_vols,
+        dummy_scans=0,
+    )
+    mixing = np.random.default_rng(0).standard_normal((n_vols, 4))
+    return external_regressors, config, mixing
+
+
+def test_fit_regressors_all_retained_matches_uncensored():
+    """An all-True sample mask gives exactly the uncensored results."""
+    external_regressors, config, mixing = _f_inputs()
+    expected = external.fit_regressors(
+        sample_comptable(mixing.shape[1]),
+        external_regressors,
+        config,
+        mixing,
+        tr=2.0,
+    )
+    result = external.fit_regressors(
+        sample_comptable(mixing.shape[1]),
+        external_regressors,
+        config,
+        mixing,
+        sample_mask=np.ones(len(external_regressors), dtype=bool),
+        tr=2.0,
+    )
+    pd.testing.assert_frame_equal(result, expected)
+
+
+def test_fit_regressors_censored_f_stats():
+    """F-test fits use retained volumes and a Legendre basis built on the full time grid."""
+    external_regressors, config, mixing = _f_inputs()
+    n_vols = len(external_regressors)
+    sample_mask = _censored_mask(n_vols)
+    retained = np.flatnonzero(sample_mask)
+
+    result = external.fit_regressors(
+        sample_comptable(mixing.shape[1]),
+        external_regressors,
+        config,
+        mixing[sample_mask],
+        sample_mask=sample_mask,
+        tr=2.0,
+    )
+
+    # Reference: fit each model to the retained rows, with the full-grid basis subset.
+    # The number of polynomials comes from the full scan's duration.
+    expected = sample_comptable(mixing.shape[1])
+    for model_config in config:
+        detrend = sample_detrend_regressors(n_vols, dtrank=utils.get_legendre_dtrank(n_vols, 2.0))
+        expected = external.fit_mixing_to_regressors(
+            expected,
+            external_regressors.iloc[retained].reset_index(drop=True),
+            model_config,
+            mixing[sample_mask],
+            detrend.iloc[retained].reset_index(drop=True),
+        )
+
+    pd.testing.assert_frame_equal(result, expected)
+
+    # Censored regressor values cannot affect the F-test fits
+    spiked = external_regressors.copy()
+    spiked.iloc[np.flatnonzero(~sample_mask)] = 1e6
+    result_spiked = external.fit_regressors(
+        sample_comptable(mixing.shape[1]),
+        spiked,
+        config,
+        mixing[sample_mask],
+        sample_mask=sample_mask,
+        tr=2.0,
+    )
+    pd.testing.assert_frame_equal(result_spiked, result)
+
+
+def test_fit_regressors_censored_validates_lengths():
+    """Mismatched sample mask, regressors, and mixing lengths raise errors."""
+    external_regressors, config, mixing = _f_inputs()
+    sample_mask = _censored_mask(len(external_regressors))
+    with pytest.raises(ValueError, match="sample mask retains"):
+        external.fit_regressors(
+            sample_comptable(mixing.shape[1]),
+            external_regressors,
+            config,
+            mixing,
+            sample_mask=sample_mask,
+        )
+
+    with pytest.raises(ValueError, match="External regressors have"):
+        external.fit_regressors(
+            sample_comptable(mixing.shape[1]),
+            external_regressors,
+            config,
+            mixing[sample_mask],
+            sample_mask=sample_mask[:-1],
+        )
+
+
+class TestMaxRpCorrCensoring:
+    """Tests for max_rp_corr with a temporal sample mask."""
+
+    def _inputs(self, n_vols=100, seed=0):
+        rng = np.random.default_rng(seed)
+        regressors = rng.standard_normal((n_vols, 6))
+        mixing = np.hstack(
+            (
+                regressors[:, :1] + 0.3 * rng.standard_normal((n_vols, 1)),
+                rng.standard_normal((n_vols, 2)),
+            )
+        )
+        return mixing, regressors, _censored_mask(n_vols)
+
+    def test_all_retained_matches_uncensored(self):
+        """An all-True sample mask gives exactly the uncensored result."""
+        mixing, regressors, _ = self._inputs()
+        expected = external.calculate_max_rp_corr(mixing=mixing, regressors=regressors)
+        result = external.calculate_max_rp_corr(
+            mixing=mixing,
+            regressors=regressors,
+            sample_mask=np.ones(mixing.shape[0], dtype=bool),
+        )
+        np.testing.assert_array_equal(result, expected)
+
+    def test_derivatives_use_full_grid(self):
+        """Derivatives and shifts come from the full grid, not from the retained rows."""
+        mixing, regressors, sample_mask = self._inputs()
+        result = external.calculate_max_rp_corr(
+            mixing=mixing[sample_mask],
+            regressors=regressors,
+            sample_mask=sample_mask,
+        )
+        # Dropping the censored rows first would difference across the gaps instead
+        naive = external.calculate_max_rp_corr(
+            mixing=mixing[sample_mask],
+            regressors=regressors[sample_mask],
+        )
+        assert result.shape == (mixing.shape[1],)
+        assert np.all((result >= 0) & (result <= 1))
+        assert not np.allclose(result, naive)
+
+    def test_validates_lengths(self):
+        """Regressors must cover all volumes and mixing only the retained ones."""
+        mixing, regressors, sample_mask = self._inputs()
+        with pytest.raises(ValueError, match="retained volumes"):
+            external.calculate_max_rp_corr(
+                mixing=mixing,
+                regressors=regressors,
+                sample_mask=sample_mask,
+            )
+
+        with pytest.raises(ValueError, match="volumes in the sample mask"):
+            external.calculate_max_rp_corr(
+                mixing=mixing[sample_mask],
+                regressors=regressors[sample_mask],
+                sample_mask=sample_mask,
+            )
+
+    def test_fit_regressors_with_detrending(self):
+        """max_rp_corr runs through fit_regressors with censoring and detrending."""
+        mixing, regressors, sample_mask = self._inputs()
+        names = [f"mot_{i}" for i in range(regressors.shape[1])]
+        config = [
+            {
+                "regress_ID": "motion",
+                "regressors": names,
+                "detrend": True,
+                "statistic": "max_rp_corr",
+            }
+        ]
+        result = external.fit_regressors(
+            sample_comptable(mixing.shape[1]),
+            pd.DataFrame(regressors, columns=names),
+            config,
+            mixing[sample_mask],
+            sample_mask=sample_mask,
+            tr=2.0,
+        )
+        scores = result["max_rp_corr motion model"].to_numpy()
+        assert np.all(np.isfinite(scores))
+        # The component built from the first regressor stands out
+        assert scores[0] > scores[1:].max()

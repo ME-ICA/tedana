@@ -8,6 +8,7 @@ import tempfile
 from functools import lru_cache
 from os import listdir, makedirs, rename
 from os.path import abspath, dirname, exists, join, sep
+from pathlib import Path
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -108,6 +109,36 @@ def data_for_testing_info(test_dataset=str):
         raise ValueError(f"{test_dataset} is not a valid dataset string for data_for_testing_info")
 
     return test_data_path, osf_id
+
+
+def make_test_output_dir(name):
+    """Return an empty directory for a test's outputs.
+
+    The directory is in the same outputs folder as the integration tests' outputs,
+    so the files are kept after the test for inspection.
+    Outputs from an earlier run of the same test are removed first.
+
+    Parameters
+    ----------
+    name : str
+        Name of the directory, unique to the test (and to its parameters, if any).
+
+    Returns
+    -------
+    :obj:`pathlib.Path`
+        The empty output directory.
+    """
+    test_data_path, _ = data_for_testing_info("three-echo")
+    outputs_dir = Path(abspath(join(test_data_path, "../../outputs")))
+    out_dir = (outputs_dir / name).resolve()
+    if not name or out_dir.parent != outputs_dir:
+        raise ValueError(f"'{name}' must name a directory directly in {outputs_dir}.")
+
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+
+    out_dir.mkdir()
+    return out_dir
 
 
 def download_test_data(osf_id, test_data_path):

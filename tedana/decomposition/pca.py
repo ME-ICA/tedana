@@ -63,15 +63,16 @@ def tedpca(
     rdaw=1.0,
     low_mem=False,
     detrend_order=0,
+    sample_mask=None,
 ):
     r"""Use principal components analysis (PCA) to identify and remove thermal noise from data.
 
     Parameters
     ----------
     data_cat : (Mb x E x T) array_like
-        Input functional data
+        Input functional data. With censoring, the retained volumes only.
     data_optcom : (Mb x T) array_like
-        Optimally combined time series data
+        Optimally combined time series data. With censoring, the retained volumes only.
     mask : (Mb,) array_like
         Boolean mask array. This is more restrictive than the base mask (M), so
         additional masking and unmasking will take place within the function.
@@ -110,7 +111,17 @@ def tedpca(
         Default: False
     detrend_order : :obj:`int`, optional
         Highest Legendre polynomial order to regress out of the optimally combined
-        data before PCA, keeping each voxel's mean. 0 means no detrending. Default: 0
+        data before PCA, keeping each voxel's mean. 0 means no detrending.
+        With censoring, the polynomials span every volume but are fit to the retained ones.
+        Default: 0
+    sample_mask : (T_full,) array_like of bool or None, optional
+        Temporal censoring mask (True = retained) over the full post-dummy time series.
+        If given, ``data_cat`` and ``data_optcom`` must contain only the retained volumes;
+        the PCA mixing matrix is written out with one row per volume, with ``n/a`` at
+        censored volumes. Every algorithm is fit on the retained volumes only; for
+        "mdl", "aic", and "kic", the moving-average model describes spatial
+        autocorrelation, and time points enter only as dimensions, so dropping censored
+        volumes simply reduces that dimension. Default is None.
 
     Returns
     -------
@@ -220,6 +231,14 @@ def tedpca(
     )
     data = data_optcom[mask, :]
 
+    if sample_mask is not None:
+        sample_mask = np.asarray(sample_mask, dtype=bool)
+        if sample_mask.sum() != n_vols:
+            raise ValueError(
+                f"The sample mask retains {sample_mask.sum()} volumes, but the data have "
+                f"{n_vols}. Pass retained volumes only."
+            )
+
     if detrend_order > 0:
         # Detrend only the PCA input, so trends stay in the denoised data
         LGR.info(
@@ -231,9 +250,9 @@ def tedpca(
             "out of the optimally combined data, retaining each voxel's mean, so that "
             "slow trends were excluded from the component time series."
         )
-        data, basis = utils.detrend_legendre(data, detrend_order)
+        data, basis = utils.detrend_legendre(data, detrend_order, sample_mask=sample_mask)
 
-        # Save the regressors, except for the constant, for use in later models
+        # Save the regressors for every volume, except for the constant, for use in later models
         detrend_df = pd.DataFrame(
             data=basis[:, 1:],
             columns=[f"legendre_{i:02d}" for i in range(1, detrend_order + 1)],
@@ -462,7 +481,14 @@ def tedpca(
         for comp in component_table.index.values
     ]
 
-    mixing_df = pd.DataFrame(data=comp_ts, columns=comp_names)
+    if sample_mask is not None and not sample_mask.all():
+        # Keep one row per volume; PCA time series are undefined at censored volumes
+        comp_ts_full = np.full((sample_mask.size, comp_ts.shape[1]), np.nan)
+        comp_ts_full[sample_mask, :] = comp_ts
+        mixing_df = pd.DataFrame(data=comp_ts_full, columns=comp_names)
+    else:
+        mixing_df = pd.DataFrame(data=comp_ts, columns=comp_names)
+
     io_generator.save_file(mixing_df, "PCA mixing tsv")
 
     # Save component table and associated json

@@ -4,7 +4,6 @@ import logging
 import os.path as op
 import platform
 import sys
-from typing import Union
 
 import numpy as np
 import numpy.typing as npt
@@ -121,7 +120,7 @@ def make_adaptive_mask(
         If provided, it is used in place of the ``methods``, so that the
         adaptive mask is not eroded further by re-running the
         data-dependent methods on it.
-        It is only reduced where the data are NaN, zero, or negative,
+        It is only reduced where the data are NaN, zero, negative, or constant over time,
         as with every adaptive mask.
         Default is None.
 
@@ -135,7 +134,10 @@ def make_adaptive_mask(
 
     Notes
     -----
-    The adaptive mask can flag "bad" echoes via two methods: dropout and decay.
+    Echoes with NaN, zero, or negative values, or with values that do not change over time,
+    are always considered "bad".
+
+    The adaptive mask can also flag "bad" echoes via two methods: dropout and decay.
     Either or both methods are applied to the mean magnitude across time for each voxel and echo.
 
     Dropout
@@ -183,7 +185,7 @@ def make_adaptive_mask(
     The element-wise minimum value between any selected methods is used to construct the adaptive
     mask.
     """
-    n_samples, n_echos, _ = data.shape
+    n_samples, n_echos, n_vols = data.shape
 
     if adaptive_mask is not None:
         adaptive_mask = np.asarray(adaptive_mask)
@@ -206,7 +208,7 @@ def make_adaptive_mask(
     elif (methods is None) or (len(methods) == 1 and methods[0].lower() == "none"):
         LGR.warning(
             "No methods provided for adaptive mask generation. "
-            "Only removing voxels with negative or NaN values"
+            "Only removing voxels with negative, NaN, or constant values"
         )
         RepLGR.info(
             "An adaptive mask was then generated that retained echoes with negative or NaN values."
@@ -222,7 +224,12 @@ def make_adaptive_mask(
 
     # Generate a base adaptive mask that flags any NaN, zero, or negative values
     bad_data_vals = np.isnan(data) + (data <= 0)
-    good_vox_echoes = 1 - np.any(bad_data_vals, axis=-1).astype(int)
+    bad_vox_echoes = np.any(bad_data_vals, axis=-1)
+    if n_vols > 1:
+        # Also flag constant time series, which would produce NaNs when z-scored
+        bad_vox_echoes |= np.all(data == data[..., :1], axis=-1)
+
+    good_vox_echoes = 1 - bad_vox_echoes.astype(int)
     base_adaptive_mask = np.zeros(n_samples, dtype=int)
     for echo_idx in range(n_echos):
         # For voxels that were in the mask for the immediately previous echo
@@ -450,24 +457,134 @@ def andb(arrs):
     return result
 
 
-def get_spectrum(data: np.array, tr: float = 1.0):
+def get_spectrum(data: np.array, tr: float = 1.0, sample_mask=None):
     """
     Return the power spectrum and corresponding frequencies.
 
     Done when provided with a component time course and repitition time.
+    Without censoring, this is the squared magnitude of the FFT. With censoring,
+    it is a floating-mean Lomb-Scargle periodogram of the retained volumes at their
+    original acquisition times (see :func:`lomb_scargle_power`).
 
     Parameters
     ----------
     data : (S, ) array_like
         A timeseries S, on which you would like to perform an fft.
+        With censoring, either the full-length series (censored values are ignored)
+        or the retained values only.
     tr : :obj:`float`
         Repetition time (TR) of the data
+    sample_mask : (T,) array_like of bool or None, optional
+        Volumes retained (True) or censored (False). If None or all True, the FFT
+        is used. Default is None.
     """
-    # adapted from @dangom
-    power_spectrum = np.abs(np.fft.rfft(data)) ** 2
-    freqs = np.fft.rfftfreq(power_spectrum.size * 2 - 1, tr)
-    idx = np.argsort(freqs)
-    return power_spectrum[idx], freqs[idx]
+    if sample_mask is not None:
+        sample_mask = np.asarray(sample_mask, dtype=bool)
+
+    if sample_mask is None or sample_mask.all():
+        # adapted from @dangom
+        power_spectrum = np.abs(np.fft.rfft(data)) ** 2
+        freqs = np.fft.rfftfreq(len(data), tr)
+        return power_spectrum, freqs
+
+    power_spectrum, freqs = lomb_scargle_power(np.asarray(data)[:, None], tr, sample_mask)
+    return power_spectrum[:, 0], freqs
+
+
+def lomb_scargle_frequencies(n_vols, tr):
+    """Return the frequency grid used for Lomb-Scargle periodograms.
+
+    Parameters
+    ----------
+    n_vols : :obj:`int`
+        Number of volumes in the full (uncensored) time series.
+    tr : :obj:`float`
+        Repetition time, in seconds.
+
+    Returns
+    -------
+    freqs : (F,) :obj:`numpy.ndarray`
+        Frequencies ``k / (n_vols * tr)`` for ``k = 1 .. n_vols // 2``. This is the
+        FFT grid of the full series without the zero frequency, so it reaches the
+        nominal Nyquist frequency for even ``n_vols``.
+    """
+    return np.arange(1, n_vols // 2 + 1) / (n_vols * tr)
+
+
+def lomb_scargle_power(data, tr, sample_mask):
+    """Compute floating-mean Lomb-Scargle periodograms of censored time series.
+
+    Parameters
+    ----------
+    data : (T x C) or (R x C) array_like
+        Time series in columns, either full length (``T`` rows; censored rows are
+        ignored) or retained rows only (``R = sample_mask.sum()`` rows).
+    tr : :obj:`float`
+        Repetition time, in seconds.
+    sample_mask : (T,) array_like of bool
+        Volumes retained (True) or censored (False). Defines the acquisition times of
+        the retained rows and the frequency grid.
+
+    Returns
+    -------
+    power : (F x C) :obj:`numpy.ndarray`
+        Unnormalized Lomb-Scargle power (``scipy.signal.lombscargle`` with
+        ``normalize=False`` and ``floating_mean=True``). Columns with no variance
+        have zero power.
+    freqs : (F,) :obj:`numpy.ndarray`
+        Frequencies in Hz, from :func:`lomb_scargle_frequencies`.
+
+    Notes
+    -----
+    The periodogram is evaluated at the actual times of the retained volumes, so
+    censored volumes are neither interpolated nor treated as contiguous. Its power is
+    not on the same scale as an FFT power spectrum.
+    """
+    from scipy.signal import lombscargle
+
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    data = np.asarray(data, dtype=float)
+    if data.ndim != 2:
+        raise ValueError(f"data must be 2D (time x series), not {data.ndim}D")
+
+    n_vols, n_retained = sample_mask.size, int(sample_mask.sum())
+    if data.shape[0] == n_vols:
+        data = data[sample_mask]
+    elif data.shape[0] != n_retained:
+        raise ValueError(
+            f"data have {data.shape[0]} rows, but the sample mask has {n_vols} volumes "
+            f"({n_retained} retained)."
+        )
+
+    if n_retained < 3:
+        raise ValueError(
+            f"At least 3 retained volumes are needed for a Lomb-Scargle periodogram, "
+            f"not {n_retained}."
+        )
+
+    if tr is None or tr <= 0:
+        raise ValueError(f"A positive repetition time is required, not {tr}.")
+
+    times = np.flatnonzero(sample_mask) * float(tr)
+    freqs = lomb_scargle_frequencies(n_vols, tr)
+    power = np.zeros((freqs.size, data.shape[1]))
+    for i_col in range(data.shape[1]):
+        y = data[:, i_col]
+        if not np.all(np.isfinite(y)):
+            raise ValueError("Lomb-Scargle input contains non-finite values.")
+
+        if np.ptp(y) == 0:
+            continue
+
+        power[:, i_col] = lombscargle(
+            times,
+            y,
+            2 * np.pi * freqs,
+            normalize=False,
+            floating_mean=True,
+        )
+
+    return power, freqs
 
 
 def threshold_map(img, min_cluster_size, threshold=None, binarize=True, sided="bi"):
@@ -587,9 +704,47 @@ def threshold_map(img, min_cluster_size, threshold=None, binarize=True, sided="b
     return clust_thresholded
 
 
-def create_legendre_polynomial_basis_set(
-    n_vols: int, dtrank: Union[int, None] = None
-) -> npt.NDArray:
+def get_legendre_dtrank(n_vols: int, tr: float) -> int:
+    """Choose the number of Legendre polynomials for detrending from the scan duration.
+
+    Parameters
+    ----------
+    n_vols : :obj:`int`
+        The number of time points in the fMRI time series
+    tr : :obj:`float`
+        Repetition time, in seconds.
+
+    Returns
+    -------
+    dtrank : :obj:`int`
+        Number of Legendre polynomials, including the constant.
+
+    Notes
+    -----
+    This follows AFNI's rule, in which the highest polynomial order is
+    ``1 + floor(duration / 150)``, where duration is the length of the scan in seconds.
+    The number of polynomials is one more than the highest order, because the constant
+    is order 0.
+    """
+    if tr is None:
+        raise ValueError(
+            "The TR must be provided to choose the number of Legendre polynomials "
+            "from the scan duration."
+        )
+
+    # Round because TRs are stored in headers with limited precision
+    duration = round(float(n_vols * tr), 3)
+    dtrank = 2 + int(duration // 150)
+    if dtrank >= n_vols:
+        raise ValueError(
+            f"Detrending a {duration}-second scan requires {dtrank} polynomials, but there "
+            f"are only {n_vols} volumes. Check that the TR ({tr}) is in seconds."
+        )
+
+    return dtrank
+
+
+def create_legendre_polynomial_basis_set(n_vols: int, dtrank: int) -> npt.NDArray:
     """
     Create Legendre polynomial basis set for detrending time series.
 
@@ -597,15 +752,15 @@ def create_legendre_polynomial_basis_set(
     ----------
     n_vols : :obj:`int`
         The number of time points in the fMRI time series
-    dtrank : :obj:`int`, optional
-        Specifies degree of Legendre polynomial basis function for estimating
-        spatial global signal. Default: None
-        If None, then this is set to 1+floor(n_vols/150)
+    dtrank : :obj:`int`
+        Number of Legendre polynomials, including the constant,
+        so the highest polynomial order is ``dtrank - 1``.
+        Use :func:`get_legendre_dtrank` to choose this from the scan duration.
 
     Returns
     -------
     legendre_arr : (T X R) :obj:`np.ndarray`
-        A time by rank matrix of the first dtrank order Legendre polynomials.
+        A time by rank matrix of the first dtrank Legendre polynomials.
         These include:
         Order 0: y = 1
         Order 1: y = x
@@ -614,9 +769,6 @@ def create_legendre_polynomial_basis_set(
         Order 4: y = 0.125*(35*x^4 - 30*x^2 + 3)
         Order 5: y = 0.125*(63*x^5 - 70*x^3 + 15x)
     """
-    if dtrank is None:
-        dtrank = int(1 + np.floor(n_vols / 150))
-
     bounds = np.linspace(-1, 1, n_vols)
     legendre_arr = np.column_stack([lpmv(0, vv, bounds) for vv in range(dtrank)])
 
@@ -646,7 +798,7 @@ def get_detrend_order(detrend, n_vols, tr):
         return 0
 
     if detrend == "auto":
-        return int(1 + np.floor((n_vols * tr) / 150))
+        return get_legendre_dtrank(n_vols, tr) - 1
 
     order = int(detrend)
     if order < 0:
@@ -655,7 +807,7 @@ def get_detrend_order(detrend, n_vols, tr):
     return order
 
 
-def detrend_legendre(data, order):
+def detrend_legendre(data, order, sample_mask=None):
     """Remove Legendre polynomial trends from time series, keeping each series' mean.
 
     Polynomials of orders 0 through ``order`` are fit jointly to each time series,
@@ -668,30 +820,45 @@ def detrend_legendre(data, order):
     ----------
     data : (S x T) array_like
         Time series, with time in the last dimension.
+        With ``sample_mask``, the retained volumes only.
     order : :obj:`int`
         Highest Legendre polynomial order to remove. Must be at least 1.
+    sample_mask : (T_full,) array_like of bool or None, optional
+        Temporal censoring mask (True = retained) over the full time series.
+        The polynomials span every volume, so they keep their shape over time,
+        but they are fit to the retained volumes only. Default is None.
 
     Returns
     -------
     detrended : (S x T) :obj:`numpy.ndarray`
         Detrended time series, with the original means.
-    basis : (T x order + 1) :obj:`numpy.ndarray`
-        The Legendre polynomial basis, including the constant term.
+    basis : (T_full x order + 1) :obj:`numpy.ndarray`
+        The Legendre polynomial basis, including the constant term, for every volume.
     """
     if order < 1:
         raise ValueError(f"Detrending order must be at least 1, not {order}.")
 
     data = np.asarray(data, dtype=float)
     n_vols = data.shape[-1]
+    if sample_mask is None:
+        sample_mask = np.ones(n_vols, dtype=bool)
+
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    if sample_mask.sum() != n_vols:
+        raise ValueError(
+            f"The sample mask retains {sample_mask.sum()} volumes, but the data have {n_vols}."
+        )
+
     if n_vols <= order + 1:
         raise ValueError(
             f"Cannot remove Legendre polynomials up to order {order} from "
             f"{n_vols} time points."
         )
 
-    basis = create_legendre_polynomial_basis_set(n_vols, dtrank=order + 1)
-    betas = np.linalg.lstsq(basis, data.T, rcond=None)[0]
-    detrended = data - np.dot(basis, betas).T
+    basis = create_legendre_polynomial_basis_set(sample_mask.size, dtrank=order + 1)
+    retained_basis = basis[sample_mask]
+    betas = np.linalg.lstsq(retained_basis, data.T, rcond=None)[0]
+    detrended = data - np.dot(retained_basis, betas).T
     detrended += data.mean(axis=-1, keepdims=True)
 
     return detrended, basis
@@ -1224,6 +1391,37 @@ def _longest_run(values):
     return longest
 
 
+def select_data(data, mask, sample_mask=None):
+    """Select voxels and retained volumes with a single copy of the data.
+
+    Indexing the voxels and the volumes separately would make an intermediate copy.
+
+    Parameters
+    ----------
+    data : (Mb [x E] x T) :obj:`numpy.ndarray`
+        Data array, where `Mb` is samples in base mask, `E` is echos, and `T` is time.
+    mask : (Mb,) :obj:`numpy.ndarray` of bool
+        Voxels to select.
+    sample_mask : (T,) :obj:`numpy.ndarray` of bool or None, optional
+        Volumes to select. If None, all volumes are selected. Default is None.
+
+    Returns
+    -------
+    (M [x E] x R) :obj:`numpy.ndarray`
+        A copy of the selected data, where `M` is selected voxels and `R` is selected
+        volumes.
+    """
+    mask = np.asarray(mask, dtype=bool)
+    if sample_mask is None:
+        return data[mask, ...]
+
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    if data.ndim == 2:
+        return data[np.ix_(mask, sample_mask)]
+
+    return data[np.ix_(mask, np.arange(data.shape[1]), sample_mask)]
+
+
 def make_censoring_table(sample_mask, dummy_scans=0, tr=None):
     """Build the per-volume censoring table.
 
@@ -1258,6 +1456,36 @@ def make_censoring_table(sample_mask, dummy_scans=0, tr=None):
             "time": time,
             "sample_mask": sample_mask.astype(int),
         }
+    )
+
+
+def make_censoring_regressors(sample_mask):
+    """Build one-hot regressors for the censored volumes.
+
+    Parameters
+    ----------
+    sample_mask : (T,) array_like of bool
+        Mask over the post-dummy volumes, where True means retained.
+
+    Returns
+    -------
+    regressors : :obj:`pandas.DataFrame`
+        Table with one row per post-dummy volume and one column per censored volume,
+        named ``censored_volume_00``, ``censored_volume_01``, etc., in temporal order.
+        Each column is 1 at its censored volume and 0 elsewhere.
+        There are no columns if no volume is censored.
+
+    Notes
+    -----
+    Including all of these regressors in a linear model gives the same estimates for the
+    other regressors as dropping the censored volumes.
+    """
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    censored_idx = np.flatnonzero(~sample_mask)
+    width = max(2, len(str(censored_idx.size - 1)))
+    return pd.DataFrame(
+        np.eye(sample_mask.size, dtype=int)[:, censored_idx],
+        columns=[f"censored_volume_{i:0{width}d}" for i in range(censored_idx.size)],
     )
 
 
