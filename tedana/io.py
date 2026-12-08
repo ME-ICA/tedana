@@ -17,6 +17,7 @@ import nibabel as nb
 import numpy as np
 import pandas as pd
 import requests
+import yaml
 from nilearn import __version__ as nilearn_version
 from nilearn import masking
 from packaging.version import Version
@@ -597,6 +598,33 @@ def load_json(path: str) -> dict:
             data = json.load(f)
         except json.decoder.JSONDecodeError:
             raise ValueError(f"File {path} is not a valid JSON.")
+    return data
+
+
+def load_yaml(path: str) -> dict:
+    """Load a YAML file from path.
+
+    Parameters
+    ----------
+    path : str
+        The path to the YAML file to load
+
+    Returns
+    -------
+    data : dict
+        A dictionary representation of the YAML data.
+
+    Raises
+    ------
+    FileNotFoundError if the file does not exist
+    IsADirectoryError if the path is a directory instead of a file
+    ValueError if the file is not valid YAML
+    """
+    with open(path, encoding="utf-8") as f:
+        try:
+            data = yaml.safe_load(f)
+        except yaml.YAMLError as e:
+            raise ValueError(f"File {path} is not a valid YAML.") from e
     return data
 
 
