@@ -1071,12 +1071,14 @@ def parse_volume_indices(indices_str):
     - Individual indices: '0,5,10'
     - Ranges: '0:5'
     - Mixed: '0,5:10,15,20:25'
+    - Empty ranges, which select no indices: '0:0' or '4:4'
+      (so that '0:N' can express "the first N volumes" even when N is 0)
 
     Does not support:
     - Negative indices: '-1,-2,-3'
     - Open-ended ranges: '0:' or ':5'
     - Ranges with step size: '0:5:2' or '::2'
-    - Empty or reversed ranges: '4:4' or '5:3'
+    - Reversed ranges: '5:3'
     - Empty entries: '0,,5' or '0,5,'
 
     Parameters
@@ -1133,10 +1135,11 @@ def parse_volume_indices(indices_str):
                 )
 
             start, end = _parse_index(parts[0]), _parse_index(parts[1])
-            if end <= start:
+            if end < start:
                 raise ValueError(
                     f"Invalid volume indices string ({indices_str}). "
-                    f"Range '{item}' is empty; the end of a range must be greater than its start."
+                    f"Range '{item}' is reversed; "
+                    "the end of a range must not be less than its start."
                 )
 
             # Range is end-exclusive (like Python lists)

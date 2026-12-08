@@ -704,11 +704,21 @@ def test_parse_volume_indices_empty_and_whitespace():
     assert utils.parse_volume_indices(" 3 , 1:3 , 3 ") == [1, 2, 3]
 
 
+def test_parse_volume_indices_empty_range():
+    """Empty ranges select nothing, so '0:N' works for N == 0 (e.g., from fMRIPrep)."""
+    assert utils.parse_volume_indices("0:0") == []
+    assert utils.parse_volume_indices("4:4") == []
+    assert utils.parse_volume_indices("4:4,7") == [7]
+
+    sample_mask = utils.get_sample_mask(10, dummy_scans=0, exclude="0:0")
+    assert sample_mask.all()
+
+
 @pytest.mark.parametrize(
     "indices_str, match",
     [
-        ("5:3", "is empty"),
-        ("4:4", "is empty"),
+        ("5:3", "is reversed"),
+        ("1,5:3", "is reversed"),
         ("a", "is not an integer"),
         ("1.5", "is not an integer"),
         ("0:b", "is not an integer"),
@@ -717,7 +727,7 @@ def test_parse_volume_indices_empty_and_whitespace():
     ],
 )
 def test_parse_volume_indices_invalid(indices_str, match):
-    """Reversed/empty ranges, non-integers, and empty entries raise clear errors."""
+    """Reversed ranges, non-integers, and empty entries raise clear errors."""
     with pytest.raises(ValueError, match=match):
         utils.parse_volume_indices(indices_str)
 

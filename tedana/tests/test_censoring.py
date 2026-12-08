@@ -239,7 +239,7 @@ def test_tedana_censoring_malformed_exclude():
     test_dir = make_test_output_dir("censoring-malformed-exclude")
     data_dir = get_test_data_path()
     data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
-    with pytest.raises(ValueError, match="is empty"):
+    with pytest.raises(ValueError, match="is reversed"):
         tedana_workflow(data, [14.5, 38.5, 62.5], out_dir=str(test_dir), exclude="3:2")
 
 
