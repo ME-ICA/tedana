@@ -370,9 +370,13 @@ def test_integration_four_echo_censoring(skip_integration):
             "--tedpca",
             "kundu",
             "--tedort",
+            "--profiling",
             "--exclude",
             exclude,
         ]
+
+        # TODO Add check that profiling was run
+
         if label == "spiked":
             args.append("--no-reports")
 
