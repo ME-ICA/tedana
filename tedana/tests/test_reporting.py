@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tedana import reporting
+from tedana import io, reporting
 from tedana.reporting import html_report
 from tedana.tests.test_external_metrics import sample_mixing_matrix
 from tedana.tests.test_selection_utils import sample_selector
@@ -44,8 +44,22 @@ def test_comp_figures_smoke(tmp_path, monkeypatch):
     mixing = np.arange(8, dtype=float).reshape(4, 2)
     figures_dir = tmp_path / "figures"
     figures_dir.mkdir()
+    _, config = io.load_output_config()
+
+    def get_name(description, **kwargs):
+        if description == "ICA components img":
+            return str(component_maps_file)
+
+        return io._build_output_path(
+            config[description],
+            description=description,
+            out_dir=str(tmp_path),
+            prefix="sub-01_",
+            **kwargs,
+        )
+
     io_generator = SimpleNamespace(
-        get_name=lambda name: (str(component_maps_file) if name == "ICA components img" else None),
+        get_name=get_name,
         reference_img=reference_img,
         out_dir=str(tmp_path),
         prefix="sub-01_",
@@ -79,8 +93,8 @@ def test_comp_figures_smoke(tmp_path, monkeypatch):
         component_maps,
     )
     assert sorted(path.name for path in figures_dir.glob("*.png")) == [
-        "sub-01_comp_000.png",
-        "sub-01_comp_001.png",
+        "sub-01_model-tedana_param-components_item-000_boldmap.png",
+        "sub-01_model-tedana_param-components_item-001_boldmap.png",
     ]
 
 
@@ -255,7 +269,10 @@ def _render_body(tmp_path, **kwargs):
         "bokeh_id": "",
         "info_table": "",
         "about": "",
-        "prefix": "",
+        "io_generator": io.OutputGenerator(
+            nb.Nifti1Image(np.zeros((2, 2, 2)), np.eye(4)),
+            out_dir=str(tmp_path),
+        ),
         "references": references,
         "bokeh_js": "",
         "buttons": "",
@@ -292,7 +309,7 @@ def test_update_template_bokeh_decay_tab_needs_only_one_figure_set(tmp_path):
     """The Decay tab appears when any one of its figure sets exists, not only all of them."""
     figures = tmp_path / "figures"
     figures.mkdir()
-    for name in ("rmse_brain.svg", "rmse_timeseries.svg"):
+    for name in ("stat-rmse_desc-decay_boldmap.svg", "stat-rmse_desc-decay_timeseries.svg"):
         (figures / name).touch()
 
     body = _render_body(tmp_path)
@@ -313,7 +330,7 @@ def test_update_template_bokeh_tab_order(tmp_path):
     """Tree sits next to ICA, and the panes follow the same order as the tabs."""
     figures = tmp_path / "figures"
     figures.mkdir()
-    for name in ("rmse_brain.svg", "rmse_timeseries.svg"):
+    for name in ("stat-rmse_desc-decay_boldmap.svg", "stat-rmse_desc-decay_timeseries.svg"):
         (figures / name).touch()
 
     body = _render_body(tmp_path, tree_table="<table></table>", status_table="<table></table>")
@@ -499,26 +516,29 @@ def test_pca_results_writes_svgs(tmp_path):
 
     (tmp_path / "figures").mkdir()
 
-    class _IO:
-        prefix = ""
-        out_dir = str(tmp_path)
-
     n = 12
     criteria = np.random.RandomState(0).rand(3, n)
     n_components = np.array([3, 4, 5, 6, 7])
     all_varex = np.linspace(0.1, 1.0, n)
 
-    static_figures.pca_results(criteria, n_components, all_varex, _IO())
+    io_generator = io.OutputGenerator(
+        nb.Nifti1Image(np.zeros((2, 2, 2)), np.eye(4)),
+        out_dir=str(tmp_path),
+    )
+    static_figures.pca_results(criteria, n_components, all_varex, io_generator)
 
-    assert (tmp_path / "figures" / "pca_criteria.svg").exists()
-    assert (tmp_path / "figures" / "pca_variance_explained.svg").exists()
-    assert not (tmp_path / "figures" / "pca_criteria.png").exists()
+    assert (tmp_path / "figures" / "model-tedana+PCA_desc-criteria_metrics.svg").exists()
+    assert (tmp_path / "figures" / "model-tedana+PCA_desc-varexp_metrics.svg").exists()
+    assert not (tmp_path / "figures" / "model-tedana+PCA_desc-criteria_metrics.png").exists()
 
 
 def test_update_template_bokeh_pca_tab(tmp_path):
     figures = tmp_path / "figures"
     figures.mkdir()
-    for name in ("pca_criteria.svg", "pca_variance_explained.svg"):
+    for name in (
+        "model-tedana+PCA_desc-criteria_metrics.svg",
+        "model-tedana+PCA_desc-varexp_metrics.svg",
+    ):
         (figures / name).touch()
 
     body = _render_body(tmp_path)
@@ -536,7 +556,7 @@ def test_update_template_bokeh_omits_empty_curvefit_quality(tmp_path):
     figures = tmp_path / "figures"
     figures.mkdir()
     # T2* estimate present (so the Decay tab exists), but no RMSE/variance/failures.
-    for name in ("t2star_brain.svg", "t2star_histogram.svg"):
+    for name in ("T2starmap.svg", "desc-histogram_T2starmap.svg"):
         (figures / name).touch()
 
     body = _render_body(tmp_path)
@@ -613,6 +633,17 @@ def test_calculate_variance_explained_maps_no_table():
     assert set(maps) == {"total"}
 
 
+def _ica_varexp_svg(desc):
+    """Name of the bidsv1.11.2 ICA variance explained figure for a report button's desc."""
+    entities = {
+        "ICA": "",
+        "ICAAccepted": "_desc-accepted",
+        "ICARejected": "_desc-rejected",
+        "ICAUnmodeled": "_desc-unmodeled",
+    }
+    return f"model-tedana_stat-varexp{entities[desc]}_boldmap.svg"
+
+
 def _varexp_io_generator(tmp_path, n_voxels):
     """Make an OutputGenerator over a small 3D grid whose mask has ``n_voxels`` voxels."""
     from tedana.io import OutputGenerator
@@ -682,12 +713,12 @@ def test_write_and_plot_variance_explained_maps(tmp_path, include_pca):
 
     figures = tmp_path / "figures"
     for desc in ("ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
-        svg = (figures / f"desc-{desc}_stat-varexp_statmap.svg").read_text()
+        svg = (figures / _ica_varexp_svg(desc)).read_text()
         # Colorbar ticks are integers, not nilearn's default "%.2g" (which gives "1e+02")
         assert "<!-- 100 -->" in svg
         assert "1e+02" not in svg
 
-    assert (figures / "desc-PCA_stat-varexp_statmap.svg").exists() == include_pca
+    assert (figures / "model-tedana+PCA_stat-varexp_boldmap.svg").exists() == include_pca
 
 
 def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
@@ -714,7 +745,7 @@ def test_plot_variance_explained_maps_skips_inherited_maps(tmp_path):
     reporting.static_figures.plot_variance_explained_maps(io_generator=io_generator)
 
     figures = [path.name for path in (new_dir / "figures").iterdir()]
-    assert figures == ["desc-ICA_stat-varexp_statmap.svg"]
+    assert figures == ["model-tedana_stat-varexp_boldmap.svg"]
 
 
 def test_write_variance_explained_maps_censoring():
@@ -769,7 +800,7 @@ def test_update_template_bokeh_ica_variance_maps(tmp_path):
     figures = tmp_path / "figures"
     figures.mkdir()
     for desc in ("ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
-        (figures / f"desc-{desc}_stat-varexp_statmap.svg").touch()
+        (figures / _ica_varexp_svg(desc)).touch()
 
     body = _render_body(tmp_path)
 
@@ -778,10 +809,10 @@ def test_update_template_bokeh_ica_variance_maps(tmp_path):
     # One button per map switches a single image, which starts on the full ICA map
     for desc in ("ICA", "ICAAccepted", "ICARejected", "ICAUnmodeled"):
         assert f'id="varexpButton{desc}"' in ica_pane
-        assert f'data-src="./figures/desc-{desc}_stat-varexp_statmap.svg"' in ica_pane
+        assert f'data-src="./figures/{_ica_varexp_svg(desc)}"' in ica_pane
 
     assert ica_pane.count('id="imgVarexpPlot"') == 1
-    assert 'src="./figures/desc-ICA_stat-varexp_statmap.svg"' in ica_pane
+    assert 'src="./figures/model-tedana_stat-varexp_boldmap.svg"' in ica_pane
     assert re.search(r'id="varexpButtonICA"[^>]*aria-pressed="true"', ica_pane)
     assert re.search(r'id="varexpButtonICARejected"[^>]*aria-pressed="false"', ica_pane)
     assert "function updateVarexpPlot" in body
@@ -794,7 +825,7 @@ def test_update_template_bokeh_ica_variance_maps_skips_missing(tmp_path):
     figures = tmp_path / "figures"
     figures.mkdir()
     for desc in ("ICA", "ICAUnmodeled"):
-        (figures / f"desc-{desc}_stat-varexp_statmap.svg").touch()
+        (figures / _ica_varexp_svg(desc)).touch()
 
     body = _render_body(tmp_path)
 
@@ -808,7 +839,7 @@ def test_update_template_bokeh_pca_variance_map_only(tmp_path):
     """A PCA variance explained map alone creates the PCA tab, without the maPCA figures."""
     figures = tmp_path / "figures"
     figures.mkdir()
-    (figures / "desc-PCA_stat-varexp_statmap.svg").touch()
+    (figures / "model-tedana+PCA_stat-varexp_boldmap.svg").touch()
 
     body = _render_body(tmp_path)
 
@@ -859,5 +890,5 @@ def test_plot_variance_explained_maps_share_slices(tmp_path, monkeypatch):
     # slices are evenly spaced strictly inside that range
     expected = tuple(float(c) for c in np.linspace(2, 9, 9)[1:-1])
     assert drawn[0] == {"x": expected, "y": expected, "z": expected}
-    for _, name in static_figures.VARIANCE_EXPLAINED_FIGURES:
-        assert (tmp_path / "figures" / f"{name}.svg").exists()
+    for _, figure_key in static_figures.VARIANCE_EXPLAINED_FIGURES:
+        assert Path(io_generator.get_name(figure_key)).exists()

@@ -318,7 +318,11 @@ def download_rica(force: bool = False) -> Path:
     return cache_dir
 
 
-def generate_rica_launcher_script(out_dir: Union[str, Path], port: int = 8000) -> Path:
+def generate_rica_launcher_script(
+    out_dir: Union[str, Path],
+    port: int = 8000,
+    script_path: Optional[Union[str, Path]] = None,
+) -> Path:
     """Generate the Rica launcher script for a tedana output directory.
 
     This creates a Python script that, when executed:
@@ -332,6 +336,9 @@ def generate_rica_launcher_script(out_dir: Union[str, Path], port: int = 8000) -
         The tedana output directory.
     port : int, optional
         Default port for the local server. Default: 8000.
+    script_path : str or Path, optional
+        Where to write the launcher script. It may be in a subdirectory of ``out_dir``.
+        Default is None, which writes "open_rica_report.py" in ``out_dir``.
 
     Returns
     -------
@@ -339,7 +346,13 @@ def generate_rica_launcher_script(out_dir: Union[str, Path], port: int = 8000) -
         Path to the generated launcher script.
     """
     out_dir = Path(out_dir)
-    script_path = out_dir / "open_rica_report.py"
+    if script_path is None:
+        script_path = out_dir / "open_rica_report.py"
+
+    script_path = Path(script_path)
+    script_path.parent.mkdir(parents=True, exist_ok=True)
+    # The launcher serves the output directory, which it finds relative to itself
+    data_dir = Path(os.path.relpath(out_dir, script_path.parent)).as_posix()
 
     # Cross-platform launcher script with embedded download logic
     script_content = (
@@ -348,7 +361,9 @@ def generate_rica_launcher_script(out_dir: Union[str, Path], port: int = 8000) -
 Rica Report Launcher - Opens tedana output in Rica visualization
 
 Usage:
-    python open_rica_report.py [--port PORT] [--no-open] [--force-download]
+    python '''
+        + script_path.name
+        + ''' [--port PORT] [--no-open] [--force-download]
 
 This script checks for Rica files, downloads them if necessary, and then
 starts a local server to visualize the ICA component analysis from this
@@ -381,21 +396,35 @@ RICA_GITHUB_API = (
 RICA_FILES = ["index.html", "rica_server.py"]
 RICA_PATH_ENV_VAR = "TEDANA_RICA_PATH"
 
+# The tedana output directory, relative to this script
+DATA_DIR = '''
+        + repr(data_dir)
+        + '''
+
 # File patterns that Rica needs from tedana output
 RICA_FILE_PATTERNS = [
     "_metrics.tsv",
     "_mixing.tsv",
     "_desc-ICA_components.nii.gz",
+    # bidsv1.11.2 mixing matrices, ICA component maps, and component figures
+    "param-mixing_",
+    "model-tedana_param-components_",
     "_mask.nii",
     "report.txt",
+    "boilerplate.txt",
+    "report.html",
     "comp_",
+    "_components.png",
     ".svg",
     "tedana_",
     "CrossComponent_metrics.json",
+    "crossComponent_metrics.json",
     # QC NIfTI files
     "T2starmap.nii",
     "S0map.nii",
     "rmse_statmap.nii",
+    "rmse_boldmap.nii",
+    "stat-rmse_desc-decay_boldmap.nii",
     # Orig convention files
     "ica_components.nii.gz",
     "cross_component_metrics.json",
@@ -404,7 +433,9 @@ RICA_FILE_PATTERNS = [
     "rmse.nii",
     # Decision tree files
     "decision_tree.json",
+    "_tree.json",
     "status_table.tsv",
+    "_statustable.tsv",
     "registry.json",
 ]
 
@@ -626,15 +657,23 @@ class RicaHandler(http.server.SimpleHTTPRequestHandler):
 
             for name in filenames:
                 components_suffix = "_components.nii.gz"
-                is_components_file = name.endswith(components_suffix)
+                # bidsv1.11.2 names component maps *_param-components_*_boldmap.nii.gz
+                is_param_components = "param-components" in name and name.endswith(".nii.gz")
+                is_components_file = name.endswith(components_suffix) or is_param_components
                 is_stat_z = is_components_file and "stat-z" in name
                 is_echo_component = is_components_file and "echo-" in name
 
                 # A "primary" ICA components file has exactly `_desc-ICA` before
-                # the suffix, e.g., `*_desc-ICA_components.nii.gz`. Derived files
-                # like `*_desc-ICAAccepted_components.nii.gz` will not match.
+                # the suffix, e.g., `*_desc-ICA_components.nii.gz`, or no desc in
+                # bidsv1.11.2, e.g., `*_model-tedana_param-components_boldmap.nii.gz`.
+                # Derived files like `*_desc-ICAAccepted_components.nii.gz` and
+                # PCA maps (`model-tedana+PCA`) will not match.
                 has_exact_desc_ica = False
-                if is_components_file:
+                if is_param_components:
+                    has_exact_desc_ica = name.endswith(
+                        "model-tedana_param-components_boldmap.nii.gz",
+                    )
+                elif is_components_file:
                     prefix = name[: -len(components_suffix)]
                     has_exact_desc_ica = prefix.endswith("_desc-ICA")
 
@@ -682,7 +721,7 @@ def main():
     parser.add_argument("--force-download", action="store_true", help="Force re-download Rica")
     args = parser.parse_args()
 
-    script_dir = Path(__file__).parent.resolve()
+    script_dir = (Path(__file__).parent / DATA_DIR).resolve()
 
     # Set up Rica (download if needed)
     try:
@@ -741,7 +780,7 @@ def main():
     except OSError as e:
         if "Address already in use" in str(e):
             print(f"Error: Port {port} is already in use.")
-            print(f"Try: python open_rica_report.py --port {port + 1}")
+            print(f"Try: python {Path(__file__).name} --port {port + 1}")
         else:
             raise
 
@@ -760,7 +799,10 @@ if __name__ == "__main__":
     return script_path
 
 
-def setup_rica_report(out_dir: Union[str, Path]) -> Path:
+def setup_rica_report(
+    out_dir: Union[str, Path],
+    script_path: Optional[Union[str, Path]] = None,
+) -> Path:
     """Generate the Rica launcher script in a tedana output directory.
 
     This function generates a launcher script (open_rica_report.py) that handles
@@ -773,6 +815,9 @@ def setup_rica_report(out_dir: Union[str, Path]) -> Path:
     ----------
     out_dir : str or Path
         The tedana output directory.
+    script_path : str or Path, optional
+        Where to write the launcher script. It may be in a subdirectory of ``out_dir``.
+        Default is None, which writes "open_rica_report.py" in ``out_dir``.
 
     Returns
     -------
@@ -782,7 +827,7 @@ def setup_rica_report(out_dir: Union[str, Path]) -> Path:
     out_dir = Path(out_dir)
 
     # Generate launcher script (all Rica setup happens when user runs the script)
-    launcher_path = generate_rica_launcher_script(out_dir)
+    launcher_path = generate_rica_launcher_script(out_dir, script_path=script_path)
 
     LGR.info(f"Rica launcher created. Run 'python {launcher_path}' to visualize results.")
 

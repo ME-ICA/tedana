@@ -9,6 +9,6 @@ figures
 t2smap_call.sh
 desc-confounds_timeseries.tsv
 desc-decay_metrics.json
-desc-rmse_statmap.nii.gz
+stat-rmse_desc-decay_boldmap.nii.gz
 desc-censoring_timeseries.json
 desc-censoring_timeseries.tsv

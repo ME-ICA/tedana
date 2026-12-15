@@ -74,8 +74,8 @@ def _get_parser():
     output_args.add_argument(
         "--convention",
         dest="convention",
-        choices=["orig", "bids"],
-        help='Filenaming convention. "bids" will use the latest BIDS derivatives version.',
+        choices=io.OUTPUT_CONVENTIONS,
+        help=io.CONVENTION_HELP,
         default="bids",
     )
     output_args.add_argument(
@@ -574,7 +574,7 @@ def t2smap_workflow(
     # Write out BIDS-compatible description file
     derivative_metadata = {
         "Name": "t2smap Outputs",
-        "BIDSVersion": "1.5.0",
+        "BIDSVersion": io_generator.bids_version,
         "DatasetType": "derivative",
         "GeneratedBy": [
             {

@@ -377,7 +377,7 @@
     <p>
       To view these results in Rica locally, run this command in your output directory:
     </p>
-    <code>python open_rica_report.py</code>
+    <code>python {{ ricaLauncher }}</code>
     <p style="font-size: 13px; color: #777;">
       This will download Rica (if needed), start a local server, and open your browser.
     </p>
@@ -747,27 +747,13 @@
 
 <script type="text/javascript">
   function updateCarpetPlot(name) {
-    // Create variable to hold the image source
-    let carpetPlot = "./figures/{{ prefix }}";
-
-    if (name == "optcom") {
-      carpetPlot += "carpet_optcom.svg";
-    } else if (name == "denoised") {
-      carpetPlot += "carpet_denoised.svg";
-    } else if (name == "accepted") {
-      carpetPlot += "carpet_accepted.svg";
-    } else if (name == "rejected") {
-      carpetPlot += "carpet_rejected.svg";
-    } else if (name == "denoised_mir") {
-      carpetPlot += "carpet_denoised_mir.svg";
-    } else if (name == "accepted_mir") {
-      carpetPlot += "carpet_accepted_mir.svg";
-    } else if (name == "optcom_nogsr") {
-      carpetPlot += "carpet_optcom_nogsr.svg";
-    }
+    // Carpet plot files, by button name
+    const carpetPlots = {{ carpetPlots | tojson }};
 
     // Update the image source
-    document.getElementById("imgCarpetPlot").src = carpetPlot;
+    if (name in carpetPlots) {
+      document.getElementById("imgCarpetPlot").src = carpetPlots[name];
+    }
   }
 
   function updateVarexpPlot(button) {
