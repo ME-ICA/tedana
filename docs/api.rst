@@ -198,6 +198,7 @@ API
    :template: function.rst
 
    load_data_nilearn
+   load_optcom
    load_json
    get_fields
    prep_data_for_json

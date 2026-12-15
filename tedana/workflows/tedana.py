@@ -237,6 +237,24 @@ def _get_parser():
         default=None,
     )
     decay_args.add_argument(
+        "--optcom",
+        dest="optcom",
+        metavar="FILE",
+        type=lambda x: is_valid_file(parser, x),
+        help=(
+            "Precomputed optimally combined data, in the same space as the input data and "
+            "with the same number of volumes. "
+            "When provided, tedana does not combine the echoes itself. "
+            "The supplied data are decomposed with PCA and ICA and are the data that are "
+            "denoised, while the echo-wise data are still used for masking, T2*/S0 "
+            "estimation, and the TE-dependence metrics. "
+            "This supports denoising the optimally combined data with another tool "
+            "(e.g., rapidtide) before tedana. "
+            "Cannot be combined with '--gscontrol gsr'."
+        ),
+        default=None,
+    )
+    decay_args.add_argument(
         "--interpolate-failing-voxels",
         dest="interpolate_failing_voxels",
         action="store_true",
@@ -499,6 +517,7 @@ def tedana_workflow(
     quiet=False,
     overwrite=False,
     t2smap=None,
+    optcom=None,
     mixing_file=None,
     n_threads=1,
     backend="cpu",
@@ -633,6 +652,15 @@ def tedana_workflow(
         Precalculated T2* map in the same space as the input data. Values should
         be in seconds per BIDS convention. Maps in milliseconds are auto-detected
         and handled with a warning.
+    optcom : :obj:`str` or None, optional
+        Precomputed optimally combined data, in the same space as the input data and
+        with the same number of volumes (including any dummy scans).
+        When provided, the echoes are not combined by tedana. The supplied data are
+        decomposed with PCA and ICA and are the data that are denoised, while the
+        echo-wise data are still used for masking, T2*/S0 estimation, and the
+        TE-dependence metrics. This supports denoising the optimally combined data
+        with another tool before tedana. Cannot be combined with ``gscontrol='gsr'``.
+        Default is None.
     mixing_file : :obj:`str` or None, optional
         File containing mixing matrix, to be used when re-running the workflow.
         If not provided, ME-PCA and ME-ICA are done. Default is None.
@@ -735,6 +763,18 @@ def tedana_workflow(
     # For z-catted files, make sure it's a list of size 1
     if isinstance(data, str):
         data = [data]
+
+    if optcom is not None:
+        if not op.isfile(optcom):
+            raise OSError("Argument 'optcom' must be an existing file.")
+
+        if "gsr" in gscontrol:
+            raise ValueError(
+                "Precomputed optimally combined data cannot be combined with "
+                "gscontrol='gsr', which is applied to the echo-wise data."
+            )
+
+        optcom = op.abspath(optcom)
 
     LGR.info("Initializing and validating component selection tree")
     selector = ComponentSelector(tree, out_dir)
@@ -908,6 +948,36 @@ def tedana_workflow(
         methods=masktype,
         adaptive_mask=user_adaptive_mask,
     )
+    if optcom is not None:
+        LGR.info(f"Using precomputed optimally combined data: {optcom}")
+        RepLGR.info(
+            "Precomputed optimally combined data were supplied by the user, "
+            "and were used in place of tedana's own combination of the echoes."
+        )
+        data_optcom = io.load_optcom(
+            optcom,
+            mask_img=mask_img,
+            n_vols=n_vols + dummy_scans,
+        )
+        data_optcom = data_optcom[:, dummy_scans:]
+        # A tool that produced the data may have left voxels empty (e.g., below its own
+        # intensity threshold). Voxels that do not vary over the retained volumes cannot
+        # be standardized, so they are removed from the masks.
+        optcom_sd = (data_optcom[:, sample_mask] if censoring else data_optcom).std(axis=1)
+        constant_voxels = (masksum_denoise > 0) & (optcom_sd == 0)
+        if constant_voxels.any():
+            LGR.warning(
+                f"{int(constant_voxels.sum())} voxels in the mask are constant over time in "
+                "the precomputed optimally combined data. They are removed from the adaptive "
+                "mask, and so from every later step."
+            )
+            masksum_denoise[constant_voxels] = 0
+            mask_denoise[constant_voxels] = 0
+
+        del optcom_sd
+        # Voxels outside the denoising mask are zero in tedana's own combination
+        data_optcom[masksum_denoise == 0, :] = 0
+
     LGR.debug(f"Retaining {mask_denoise.sum()}/{n_samp} samples for denoising")
     io_generator.save_file(masksum_denoise, "adaptive mask img")
 
@@ -961,14 +1031,16 @@ def tedana_workflow(
         )
 
     # optimally combine data (every volume; PAID weights from retained volumes only)
-    data_optcom = combine.make_optcom(
-        data_cat,
-        tes,
-        masksum_denoise,
-        t2s=t2s_full,
-        combmode=combmode,
-        sample_mask=fit_sample_mask,
-    )
+    if optcom is None:
+        data_optcom = combine.make_optcom(
+            data_cat,
+            tes,
+            masksum_denoise,
+            t2s=t2s_full,
+            combmode=combmode,
+            sample_mask=fit_sample_mask,
+        )
+
     del t2s_full
 
     if "gsr" in gscontrol:
