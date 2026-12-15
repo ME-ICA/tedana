@@ -342,3 +342,79 @@ def test_tedana_workflow_gscontrol_censoring():
     report = (out_dirs["original"] / "report.txt").read_text()
     assert "The global signal regression was fit to the retained volumes" in report
     assert "The minimum image regression was fit to the retained volumes" in report
+
+
+def test_tedana_workflow_precomputed_optcom(caplog):
+    """Precomputed optimally combined data replace tedana's own combination of the echoes."""
+    test_dir = make_test_output_dir("tedana-precomputed-optcom")
+    files, mask_file = _write_synthetic_data(test_dir)
+    kwargs = {"mask": mask_file, "tedpca": 5, "maxrestart": 0, "no_reports": True}
+    tedana_workflow(files, TES, out_dir=str(test_dir / "regular"), **kwargs)
+    optcom_file = test_dir / "regular" / "desc-optcom_bold.nii.gz"
+
+    # tedana's own optimally combined data give the same results as the regular workflow
+    tedana_workflow(
+        files,
+        TES,
+        out_dir=str(test_dir / "same"),
+        optcom=str(optcom_file),
+        **kwargs,
+    )
+    for filename in ("desc-optcom_bold.nii.gz", "desc-denoised_bold.nii.gz"):
+        np.testing.assert_allclose(
+            nb.load(test_dir / "same" / filename).get_fdata(),
+            nb.load(test_dir / "regular" / filename).get_fdata(),
+            rtol=1e-5,
+        )
+
+    # The saved optimally combined data are single precision, so the match is not exact
+    pd.testing.assert_frame_equal(
+        pd.read_table(test_dir / "same" / "desc-ICA_mixing.tsv"),
+        pd.read_table(test_dir / "regular" / "desc-ICA_mixing.tsv"),
+        atol=1e-3,
+    )
+    assert "Precomputed optimally combined data" in (test_dir / "same" / "report.txt").read_text()
+
+    # Voxels that another tool left empty are dropped from the adaptive mask, with a warning
+    optcom_img = nb.load(optcom_file)
+    optcom_data = optcom_img.get_fdata()
+    optcom_data[2, 3, 4, :] = 0
+    empty_file = test_dir / "optcom_empty_voxel.nii.gz"
+    nb.Nifti1Image(optcom_data, optcom_img.affine, optcom_img.header).to_filename(empty_file)
+    tedana_workflow(
+        files,
+        TES,
+        out_dir=str(test_dir / "empty"),
+        optcom=str(empty_file),
+        **kwargs,
+    )
+    assert "1 voxels in the mask are constant over time" in caplog.text
+    adaptive_mask = nb.load(test_dir / "empty" / "desc-adaptiveGoodSignal_mask.nii.gz").get_fdata()
+    assert adaptive_mask[2, 3, 4] == 0
+    assert (adaptive_mask > 0).sum() == adaptive_mask.size - 1
+    metrics_table = pd.read_table(test_dir / "empty" / "desc-tedana_metrics.tsv")
+    assert metrics_table[["kappa", "rho"]].notna().all().all()
+
+
+def test_tedana_workflow_precomputed_optcom_errors():
+    """Precomputed optimally combined data must exist and cannot be used with GSR."""
+    test_dir = make_test_output_dir("tedana-precomputed-optcom-errors")
+    files, mask_file = _write_synthetic_data(test_dir)
+    with pytest.raises(OSError, match="'optcom' must be an existing file"):
+        tedana_workflow(
+            files,
+            TES,
+            out_dir=str(test_dir / "out"),
+            mask=mask_file,
+            optcom=str(test_dir / "missing.nii.gz"),
+        )
+
+    with pytest.raises(ValueError, match="cannot be combined with gscontrol='gsr'"):
+        tedana_workflow(
+            files,
+            TES,
+            out_dir=str(test_dir / "out"),
+            mask=mask_file,
+            optcom=files[0],
+            gscontrol=["gsr"],
+        )

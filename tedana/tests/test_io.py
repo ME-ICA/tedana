@@ -765,3 +765,50 @@ def test_add_dict_to_file():
 
     # Cleanup
     os.remove(fname)
+
+
+def test_load_optcom(tmp_path):
+    """`load_optcom` should return (Mb, T) data and validate the image against the inputs."""
+    affine = np.eye(4)
+    shape3d = (4, 3, 2)
+    n_vols = 5
+
+    mask_arr = np.zeros(shape3d, dtype=np.uint8)
+    mask_arr[0, 0, 0] = 1
+    mask_arr[1, 2, 1] = 1
+    mask_arr[3, 1, 0] = 1
+    mask_img = nb.Nifti1Image(mask_arr, affine)
+    mask_bool = mask_arr.astype(bool)
+
+    optcom = np.random.RandomState(0).rand(*shape3d, n_vols)
+    optcom_path = str(tmp_path / "optcom.nii.gz")
+    nb.Nifti1Image(optcom, affine).to_filename(optcom_path)
+
+    out = me.load_optcom(optcom_path, mask_img=mask_img, n_vols=n_vols)
+    assert out.shape == (int(mask_bool.sum()), n_vols)
+    assert out.dtype == np.float64
+    assert np.allclose(out, optcom[mask_bool])
+
+    # Wrong number of volumes
+    with pytest.raises(ValueError, match="have 5 volumes"):
+        me.load_optcom(optcom_path, mask_img=mask_img, n_vols=n_vols + 1)
+
+    # Wrong grid
+    bad_shape_path = str(tmp_path / "optcom_shape.nii.gz")
+    nb.Nifti1Image(np.ones((4, 3, 3, n_vols)), affine).to_filename(bad_shape_path)
+    with pytest.raises(ValueError, match="does not match the echo-wise data"):
+        me.load_optcom(bad_shape_path, mask_img=mask_img, n_vols=n_vols)
+
+    # Wrong space
+    bad_affine_path = str(tmp_path / "optcom_affine.nii.gz")
+    nb.Nifti1Image(optcom, np.diag([2, 2, 2, 1])).to_filename(bad_affine_path)
+    with pytest.raises(ValueError, match="affines differ"):
+        me.load_optcom(bad_affine_path, mask_img=mask_img, n_vols=n_vols)
+
+    # Non-finite values within the mask
+    optcom_nan = optcom.copy()
+    optcom_nan[0, 0, 0, 2] = np.nan
+    nan_path = str(tmp_path / "optcom_nan.nii.gz")
+    nb.Nifti1Image(optcom_nan, affine).to_filename(nan_path)
+    with pytest.raises(ValueError, match="non-finite"):
+        me.load_optcom(nan_path, mask_img=mask_img, n_vols=n_vols)

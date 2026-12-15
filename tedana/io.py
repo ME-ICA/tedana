@@ -1300,6 +1300,67 @@ def load_data_nilearn(data, mask_img, n_echos, dtype=np.float32):
             return np.stack(masked, axis=1)
 
 
+def load_optcom(optcom, mask_img, n_vols, dtype=np.float64):
+    """Load precomputed optimally combined data as a masked array.
+
+    Parameters
+    ----------
+    optcom : str
+        Path to the optimally combined data. A 4D image in the same space as the
+        echo-wise data, with the same number of volumes (including any dummy scans).
+    mask_img : nibabel image
+        Mask image to apply.
+    n_vols : int
+        Number of volumes in each echo-wise input file, before dummy scans are removed.
+    dtype : numpy dtype, optional
+        Dtype to load data as. Default is float64, to match
+        :func:`~tedana.combine.make_optcom`.
+
+    Returns
+    -------
+    data_optcom : (Mb x T) array
+        Masked optimally combined data, where Mb is samples in base mask and T is time.
+
+    Raises
+    ------
+    ValueError
+        If the image does not match the mask's grid or the echo-wise data's number of
+        volumes, or if it contains non-finite values within the mask.
+    """
+    optcom_img = _convert_to_nifti1(nb.load(optcom))
+    mask_bool = np.asanyarray(mask_img.dataobj).astype(bool)
+    if optcom_img.shape[:3] != mask_bool.shape:
+        raise ValueError(
+            f"Optimally combined data ({optcom}) have shape {optcom_img.shape[:3]}, "
+            f"which does not match the echo-wise data and mask ({mask_bool.shape})."
+        )
+
+    if not np.allclose(optcom_img.affine, mask_img.affine, atol=1e-3):
+        raise ValueError(
+            f"Optimally combined data ({optcom}) are not in the same space as the "
+            "echo-wise data: the affines differ."
+        )
+
+    n_optcom_vols = optcom_img.shape[3] if optcom_img.ndim == 4 else 1
+    if n_optcom_vols != n_vols:
+        raise ValueError(
+            f"Optimally combined data ({optcom}) have {n_optcom_vols} volumes, "
+            f"but the echo-wise data have {n_vols}."
+        )
+
+    arr = np.asarray(optcom_img.dataobj, dtype=dtype)
+    if arr.ndim == 3:
+        arr = arr[..., np.newaxis]
+
+    data_optcom = arr[mask_bool]
+    if not np.isfinite(data_optcom).all():
+        raise ValueError(
+            f"Optimally combined data ({optcom}) contain non-finite values within the mask."
+        )
+
+    return data_optcom
+
+
 def _convert_to_nifti1(img, dtype=None, max_dim=None):
     """Convert any nibabel image to NIfTI1Image format.
 
