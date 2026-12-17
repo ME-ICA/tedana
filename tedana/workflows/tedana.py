@@ -36,6 +36,7 @@ from tedana.config import (
     DEFAULT_N_ROBUST_RUNS,
     DEFAULT_SEED,
 )
+from tedana.profiling import get_profiler
 from tedana.selection.component_selector import ComponentSelector
 from tedana.workflows.parser_utils import (
     check_n_robust_runs_value,
@@ -438,6 +439,14 @@ def _get_parser():
         default="cpu",
     )
     performance_args.add_argument(
+        "--profiling",
+        dest="profiling",
+        action="store_true",
+        help="Log memory, CPU, and (if available) GPU usage "
+        "periodically and at major workflow stages. Default is False.",
+        default=False,
+    )
+    performance_args.add_argument(
         "--debug",
         dest="debug",
         action="store_true",
@@ -502,6 +511,7 @@ def tedana_workflow(
     mixing_file=None,
     n_threads=1,
     backend="cpu",
+    profiling=False,
     exclude=None,
     tedana_command=None,
 ):
@@ -647,6 +657,9 @@ def tedana_workflow(
     backend : {'cpu', 'cuda', 'auto'}, optional
         Compute backend. CUDA currently accelerates curve-fit T2*/S0 estimation
         only. Default is 'cpu'.
+    profiling : :obj:`bool`, optional
+        Log memory, CPU, and (if available) GPU usage
+        periodically and at major workflow stages. Default is False
     exclude : :obj:`str` or None, optional
         Volume indices to censor, e.g., high-motion volumes.
         Can be individual indices (e.g., '0,5,10'), ranges (e.g., '5:10'),
@@ -700,6 +713,9 @@ def tedana_workflow(
     start_time = datetime.datetime.now().strftime("%Y-%m-%dT%H%M%S")
     logname = op.join(out_dir, (basename + start_time + "." + extension))
     utils.setup_loggers(logname, repname, quiet=quiet, debug=debug)
+    if profiling:
+        profiler = get_profiler(profiling)
+        profiler.start()
 
     # Save command into sh file, if the command-line interface was used
     # TODO: use io_generator to save command
@@ -788,6 +804,10 @@ def tedana_workflow(
 
     LGR.info(f"Loading input data: {[f for f in data]}")
     data_cat = io.load_data_nilearn(data, mask_img=mask_img, n_echos=n_echos)
+
+    if profiling:
+        profiler.mark("data loaded")
+
     if dummy_scans > 0:
         LGR.warning(f"Removing the first {dummy_scans} volumes as dummy scans.")
         data_cat = data_cat[..., dummy_scans:]
@@ -953,6 +973,9 @@ def tedana_workflow(
             sample_mask=fit_sample_mask,
         )
 
+    if profiling:
+        profiler.mark("t2star map processed")
+
     if censoring:
         # The confounds file does not exist yet if a T2* map was provided
         io_generator.add_df_to_file(
@@ -981,6 +1004,9 @@ def tedana_workflow(
             tr=img_t_r,
             sample_mask=fit_sample_mask,
         )
+
+    if profiling:
+        profiler.mark("Optimal combination processed")
 
     fout = io_generator.save_file(data_optcom, "combined img")
     LGR.info(f"Writing optimally combined data set: {fout}")
@@ -1029,6 +1055,9 @@ def tedana_workflow(
         keep_restarting = True
         n_restarts = 0
         seed = fixed_seed
+
+        if profiling:
+            profiler.mark("PCA processed")
 
         while keep_restarting:
             (
@@ -1116,6 +1145,9 @@ def tedana_workflow(
             else:
                 keep_restarting = False
 
+        if profiling:
+            profiler.mark("ICA and generate metrics processed")
+
         RepLGR.disabled = False  # Re-enable the report after the while loop is escaped
         io_generator.overwrite = overwrite  # Re-enable original overwrite behavior
     else:
@@ -1163,6 +1195,9 @@ def tedana_workflow(
             n_vols=n_retained,
             n_independent_echos=n_independent_echos,
         )
+
+        if profiling:
+            profiler.mark("Decision tree processed")
 
         if selector.n_likely_bold_comps_ == 0:
             LGR.warning("No BOLD components found with user-provided ICA mixing matrix.")
@@ -1284,6 +1319,9 @@ def tedana_workflow(
         mixing_orig=mixing_orig if tedort else None,
         sample_mask=fit_sample_mask,
     )
+
+    if profiling:
+        profiler.mark("Results written")
 
     # Write out voxel-wise maps of the variance explained by the PCA and ICA decompositions
     reporting.quality_metrics.write_variance_explained_maps(
@@ -1498,12 +1536,18 @@ def tedana_workflow(
     # Generate Rica launcher script
     rica.setup_rica_report(out_dir)
 
+    if profiling:
+        profiler.mark("Report written")
+
     LGR.info("Workflow completed")
 
     # Add newsletter info to the log
     utils.log_newsletter_info()
 
     utils.teardown_loggers()
+
+    if profiling:
+        profiler.stop()
 
 
 def _main(argv=None):

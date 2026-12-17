@@ -17,6 +17,7 @@ import tedana.gscontrol as gsc
 from tedana import __version__, io, reporting, rica, selection, utils
 from tedana.bibtex import get_description_references
 from tedana.io import ALLOWED_COMPONENT_DELIMITERS
+from tedana.profiling import get_profiler
 from tedana.workflows.parser_utils import (
     is_valid_file,
     parse_manual_list_int,
@@ -211,6 +212,14 @@ def _get_parser():
         default=1,
     )
     performance_args.add_argument(
+        "--profiling",
+        dest="profiling",
+        action="store_true",
+        help="Log memory, CPU, and (if available) GPU usage "
+        "periodically and at major workflow stages. Default is False.",
+        default=False,
+    )
+    performance_args.add_argument(
         "--debug",
         dest="debug",
         action="store_true",
@@ -291,6 +300,7 @@ def ica_reclassify_workflow(
     png_cmap="coolwarm",
     verbose=False,
     overwrite=False,
+    profiling=False,
     debug=False,
     quiet=False,
     reclassify_command=None,
@@ -332,6 +342,9 @@ def ica_reclassify_workflow(
         Cannot be used with --no-png. Default is 'coolwarm'.
     verbose : :obj:`bool`, optional
         Generate intermediate and additional files. Default is False.
+    profiling : :obj:`bool`, optional
+        Log memory, CPU, and (if available) GPU usage
+        periodically and at major workflow stages. Default is False
     debug : :obj:`bool`, optional
         Whether to run in debugging mode or not. Default is False.
     overwrite : :obj:`bool`, optional
@@ -381,6 +394,9 @@ def ica_reclassify_workflow(
     start_time = datetime.datetime.now().strftime("%Y-%m-%dT%H%M%S")
     logname = op.join(out_dir, (basename + start_time + "." + extension))
     utils.setup_loggers(logname=logname, repname=repname, quiet=quiet, debug=debug)
+    if profiling:
+        profiler = get_profiler(profiling)
+        profiler.start()
 
     # Coerce gscontrol to list
     if not isinstance(gscontrol, list):
@@ -483,6 +499,8 @@ def ica_reclassify_workflow(
         data_optcom = ioh.get_file_contents(key)
     else:
         data_optcom = ioh.get_file_contents("combined img")
+    if profiling:
+        profiler.mark("optimally combined data loaded")
 
     io_generator = io.OutputGenerator(
         data_optcom,
@@ -629,6 +647,8 @@ def ica_reclassify_workflow(
         mixing_orig=mixing_orig if tedort else None,
         sample_mask=sample_mask,
     )
+    if profiling:
+        profiler.mark("Results written")
 
     # The PCA is not rerun, so only the ICA variance explained maps are updated
     reporting.quality_metrics.write_variance_explained_maps(
