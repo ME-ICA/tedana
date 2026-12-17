@@ -17,7 +17,7 @@ _RSS_SCALE = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes (macOS)
 
 
 def _current_rss_mb():
-    """Current resident memory in MB (Linux via /proc; elsewhere falls back to peak RSS)."""
+    """Return current resident memory in MB (Linux via /proc; otherwise peak RSS)."""
     try:
         with open("/proc/self/statm") as f:
             return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 1e6
@@ -76,7 +76,7 @@ def _nvidia_smi_utilization():
         return None
     return " ".join(
         f"smi_gpu{i.strip()}_util={u.strip()}%"
-        for i, u in (l.split(",") for l in out.splitlines())
+        for i, u in (line.split(",") for line in out.splitlines())
     )
 
 
@@ -125,6 +125,7 @@ class ResourceProfiler:
         self._snapshot(label)
 
     def start(self):
+        """Start the resource profiler in a background thread."""
         self._t0 = self._last_wall = time.monotonic()
         self._last_cpu = _cpu_seconds()
         if not self._has_gpu:
@@ -141,6 +142,7 @@ class ResourceProfiler:
         self._thread.start()
 
     def stop(self):
+        """Stop the resource profiler."""
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=self.interval + 1)
@@ -151,14 +153,20 @@ class NullProfiler:
     """No-op stand-in so the workflow code needs no `if profiling:` branches."""
 
     def start(self):
+        """Stand in if start() is called with profiling=False."""
         pass
 
     def stop(self):
+        """Stand in if stop() is called with profiling=False."""
         pass
 
     def mark(self, label):
+        """Stand in if mark() is called with profiling=False."""
+        # Need to reference label so that linters don't complain about unused variable
+        tmp = label  # noqa: F841
         pass
 
 
 def get_profiler(enabled, interval=DEFAULT_INTERVAL):
+    """Return a ResourceProfiler if enabled, else a NullProfiler."""
     return ResourceProfiler(interval) if enabled else NullProfiler()

@@ -370,12 +370,9 @@ def test_integration_four_echo_censoring(skip_integration):
             "--tedpca",
             "kundu",
             "--tedort",
-            "--profiling",
             "--exclude",
             exclude,
         ]
-
-        # TODO Add check that profiling was run
 
         if label == "spiked":
             args.append("--no-reports")
@@ -666,6 +663,7 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
         tedpca=n_components,
         n_robust_runs=4,
         tree=files("tedana") / "tests/data/reject_all_tree.json",
+        profiling=True,
         verbose=True,
     )
 
@@ -684,6 +682,9 @@ def test_integration_three_echo_noacc_rerun(skip_integration, caplog):
     #  using max_expected_comp=-1 to not check the number of component files.
     check_integration_outputs(fn, out_dir, max_expected_comp=-1, unexpected_files=unexpected_files)
     assert "No BOLD components found with robustICA mixing matrix" in caplog.text
+
+    # Check that the profiling log is generating at least one message
+    assert "GENERAL:profiling" in caplog.text
 
     # Rerun in the same dir with supplied mixing matrix & tree that results in no accepted comps
     # This is also the test that supplies a t2smap
@@ -911,6 +912,7 @@ def test_integration_reclassify_quiet_csv(skip_integration):
         "--out-dir",
         out_dir,
         reclassify_raw_registry(),
+        "--profiling",
     ]
 
     results = subprocess.run(args, capture_output=True)
@@ -1149,6 +1151,7 @@ def test_integration_t2smap(skip_integration):
         + ["--dummy-scans", "1"]
         + ["--exclude", "1:4"]
         + ["--n-threads", "2"]
+        + ["--profiling"]
     )
     t2smap_cli._main(args)
 
