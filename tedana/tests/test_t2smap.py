@@ -35,6 +35,37 @@ def _write_single_volume_echoes(data_dir, tmp_path):
     return data
 
 
+@pytest.mark.parametrize("combmode", ["t2s", "paid"])
+def test_t2smap_combination_weights(tmp_path, combmode):
+    """The saved combination weights reproduce the optimally combined data."""
+    data_dir = get_test_data_path()
+    data = [op.join(data_dir, f"echo{echo}.nii.gz") for echo in range(1, 4)]
+    out_dir = tmp_path / "t2smap"
+    workflows.t2smap_workflow(
+        data,
+        [14.5, 38.5, 62.5],
+        combmode=combmode,
+        fitmode="all",
+        out_dir=str(out_dir),
+    )
+
+    echo_data = np.stack([nb.load(f).get_fdata() for f in data], axis=3)  # X x Y x Z x E x T
+    optcom = nb.load(out_dir / "desc-optcom_bold.nii.gz").get_fdata()
+    weights_img = nb.load(out_dir / "desc-optcomWeights_statmap.nii.gz")
+    weights = weights_img.get_fdata()
+    assert weights.shape == echo_data.shape[:4]
+
+    # Weights sum to one in voxels that are combined and to zero elsewhere
+    weight_sums = weights.sum(axis=3)
+    in_mask = np.any(weights != 0, axis=3)
+    assert in_mask.any()
+    np.testing.assert_allclose(weight_sums[in_mask], 1, atol=1e-5)
+    assert np.all(weights >= 0)
+
+    reconstructed = np.sum(weights[..., np.newaxis] * echo_data, axis=3)
+    np.testing.assert_allclose(reconstructed, optcom, rtol=1e-4, atol=1e-2)
+
+
 class TestT2smap:
     def test_basic_t2smap1(self):
         """
@@ -62,7 +93,7 @@ class TestT2smap:
         img = nb.load(op.join(out_dir, "desc-optcom_bold.nii.gz"))
         assert len(img.shape) == 4
 
-    def test_basic_t2smap2(self):
+    def test_basic_t2smap2(self, caplog):
         """
         A very simple test, to confirm that t2smap creates output.
 
@@ -81,6 +112,9 @@ class TestT2smap:
 
         # Check outputs
         assert op.isfile(op.join(out_dir, "desc-optcom_bold.nii.gz"))
+        # Volume-wise combination weights cannot be written as a 4D image
+        assert not op.isfile(op.join(out_dir, "desc-optcomWeights_statmap.nii.gz"))
+        assert "they are not written out" in caplog.text
         img = nb.load(op.join(out_dir, "T2starmap.nii.gz"))
         assert len(img.shape) == 4
         img = nb.load(op.join(out_dir, "S0map.nii.gz"))
@@ -133,6 +167,8 @@ class TestT2smap:
 
         # Check outputs
         assert op.isfile(op.join(out_dir, "desc-optcom_bold.nii.gz"))
+        # PAID weights do not depend on the T2* fit, so they are written for fitmode="ts" too
+        assert op.isfile(op.join(out_dir, "desc-optcomWeights_statmap.nii.gz"))
         img = nb.load(op.join(out_dir, "T2starmap.nii.gz"))
         assert len(img.shape) == 4
         img = nb.load(op.join(out_dir, "S0map.nii.gz"))

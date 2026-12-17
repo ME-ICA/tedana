@@ -40,6 +40,14 @@ Key: Filename                                                                Con
 "data description json": dataset_description.json                            Top-level metadata for the workflow.
 tedana_report.html                                                           The interactive HTML report.
 "combined img": desc-optcom_bold.nii.gz                                      Optimally combined time series.
+"combination weights img": desc-optcomWeights_statmap.nii.gz                 Weights used to optimally combine the echoes, with
+                                                                             one volume per echo. In each voxel, the weights sum
+                                                                             to one across the echoes used for that voxel and are
+                                                                             zero for the other echoes, so multiplying each
+                                                                             echo's time series by its weight and summing across
+                                                                             echoes reproduces the optimally combined time series.
+                                                                             This lets the optimal combination be applied to echo
+                                                                             data resampled into another space.
 "denoised ts img": desc-denoised_bold.nii.gz                                 Denoised optimally combined time series. Recommended
                                                                              dataset for analysis.
 "adaptive mask img": desc-adaptiveGoodSignal_mask.nii.gz                     Integer-valued mask used in the workflow, where

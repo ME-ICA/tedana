@@ -78,6 +78,74 @@ def test__combine_paid_constant_voxel():
     assert np.isfinite(comb).all()
 
 
+@pytest.mark.parametrize("t2s_kind", ["voxelwise", "volumewise", "paid"])
+def test_make_optcom_return_weights(t2s_kind):
+    """make_optcom's returned weights reproduce the combination and respect the mask."""
+    rng = np.random.default_rng(0)
+    n_voxels, n_echos, n_trs = 12, 4, 8
+    data = rng.random((n_voxels, n_echos, n_trs)) + 1
+    tes = np.array([0.010, 0.020, 0.030, 0.040])
+    adaptive_mask = np.array([0, 1, 2, 3, 4, 4, 3, 2, 1, 0, 4, 3])
+    if t2s_kind == "voxelwise":
+        t2s = rng.random(n_voxels) * 0.05 + 0.01
+        combmode = "t2s"
+    elif t2s_kind == "volumewise":
+        t2s = rng.random((n_voxels, n_trs)) * 0.05 + 0.01
+        combmode = "t2s"
+    else:
+        t2s = None
+        combmode = "paid"
+
+    combined, weights = combine.make_optcom(
+        data,
+        tes,
+        adaptive_mask,
+        t2s=t2s,
+        combmode=combmode,
+        return_weights=True,
+    )
+    if t2s_kind == "volumewise":
+        assert weights.shape == (n_voxels, n_echos, n_trs)
+    else:
+        assert weights.shape == (n_voxels, n_echos)
+
+    # Same output as without the weights
+    np.testing.assert_array_equal(
+        combined,
+        combine.make_optcom(data, tes, adaptive_mask, t2s=t2s, combmode=combmode),
+    )
+
+    # Combined data are the weighted sum of the echoes
+    if weights.ndim == 2:
+        np.testing.assert_allclose(combined, np.sum(weights[..., np.newaxis] * data, axis=1))
+    else:
+        np.testing.assert_allclose(combined, np.sum(weights * data, axis=1))
+
+    for i_voxel, n_good in enumerate(adaptive_mask):
+        voxel_weights = weights[i_voxel]
+        if n_good == 0:
+            assert np.all(voxel_weights == 0)
+            assert np.all(combined[i_voxel] == 0)
+            continue
+
+        # Voxels with one good echo are combined with the first two echoes
+        n_used = max(n_good, 2)
+        assert np.all(voxel_weights[n_used:] == 0)
+        np.testing.assert_allclose(voxel_weights[:n_used].sum(axis=0), 1)
+
+        # Weights match the standard formulas, normalized over the echoes used
+        if t2s_kind == "voxelwise":
+            alpha = tes[:n_used] * np.exp(-tes[:n_used] / t2s[i_voxel])
+            np.testing.assert_allclose(voxel_weights[:n_used], alpha / alpha.sum())
+        elif t2s_kind == "volumewise":
+            alpha = tes[:n_used, np.newaxis] * np.exp(-tes[:n_used, np.newaxis] / t2s[i_voxel])
+            np.testing.assert_allclose(voxel_weights[:n_used], alpha / alpha.sum(axis=0))
+        else:
+            voxel_data = data[i_voxel, :n_used]
+            alpha = voxel_data.mean(axis=-1) / voxel_data.std(axis=-1) * tes[:n_used]
+            np.testing.assert_allclose(voxel_weights[:n_used], alpha / alpha.sum())
+
+
 def test_make_optcom_sample_mask_validation():
     """make_optcom rejects sample masks of the wrong length or with no retained volumes."""
     data = np.random.random((5, 3, 4))
