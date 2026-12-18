@@ -369,30 +369,35 @@ def t2smap_workflow(
     -----
     This workflow writes out several files, which are described below:
 
-    ============================= =================================================
-    Filename                      Content
-    ============================= =================================================
-    T2starmap.nii.gz              Estimated T2* 3D map or 4D timeseries.
-                                  Will be a 3D map if ``fitmode`` is 'all' and a
-                                  4D timeseries if it is 'ts'.
-    S0map.nii.gz                  S0 3D map or 4D timeseries.
-    desc-limited_T2starmap.nii.gz Limited T2* map/timeseries. The difference between
-                                  the limited and full maps is that, for voxels
-                                  affected by dropout where only one echo contains
-                                  good data, the full map uses the T2* estimate
-                                  from the first two echos, while the limited map
-                                  will have a NaN.
-    desc-limited_S0map.nii.gz     Limited S0 map/timeseries. The difference between
-                                  the limited and full maps is that, for voxels
-                                  affected by dropout where only one echo contains
-                                  good data, the full map uses the S0 estimate
-                                  from the first two echos, while the limited map
-                                  will have a NaN.
-    desc-optcom_bold.nii.gz       Optimally combined timeseries.
-    desc-censoring_timeseries.tsv Per-volume censoring table, with a JSON sidecar.
-                                  Only written if ``exclude`` censors at least
-                                  one volume after dummy scan removal.
-    ============================= =================================================
+    ================================= =================================================
+    Filename                          Content
+    ================================= =================================================
+    T2starmap.nii.gz                  Estimated T2* 3D map or 4D timeseries.
+                                      Will be a 3D map if ``fitmode`` is 'all' and a
+                                      4D timeseries if it is 'ts'.
+    S0map.nii.gz                      S0 3D map or 4D timeseries.
+    desc-limited_T2starmap.nii.gz     Limited T2* map/timeseries. The difference between
+                                      the limited and full maps is that, for voxels
+                                      affected by dropout where only one echo contains
+                                      good data, the full map uses the T2* estimate
+                                      from the first two echos, while the limited map
+                                      will have a NaN.
+    desc-limited_S0map.nii.gz         Limited S0 map/timeseries. The difference between
+                                      the limited and full maps is that, for voxels
+                                      affected by dropout where only one echo contains
+                                      good data, the full map uses the S0 estimate
+                                      from the first two echos, while the limited map
+                                      will have a NaN.
+    desc-optcom_bold.nii.gz           Optimally combined timeseries.
+    desc-optcomWeights_statmap.nii.gz Weights used to combine the echoes, with one
+                                      volume per echo. Summing each echo's data times
+                                      its weights reproduces the optimally combined
+                                      timeseries. Not written if ``fitmode`` is 'ts'
+                                      and ``combmode`` is 't2s'.
+    desc-censoring_timeseries.tsv     Per-volume censoring table, with a JSON sidecar.
+                                      Only written if ``exclude`` censors at least
+                                      one volume after dummy scan removal.
+    ================================= =================================================
 
     References
     ----------
@@ -561,15 +566,24 @@ def t2smap_workflow(
     LGR.info("Computing optimal combination")
     # optimally combine data, including the ignored volumes
     # (PAID weights are estimated from retained volumes only)
-    data_optcom = combine.make_optcom(
+    data_optcom, optcom_weights = combine.make_optcom(
         data_cat,
         tes,
         masksum_denoise,
         t2s=t2s_full,
         combmode=combmode,
         sample_mask=fit_sample_mask,
+        return_weights=True,
     )
     io_generator.save_file(data_optcom, "combined img")
+    if optcom_weights.ndim == 2:
+        io_generator.save_file(optcom_weights, "combination weights img")
+    else:
+        # Volume-wise T2* weights (fitmode="ts") have no 4D representation, so are not saved
+        LGR.info(
+            "Optimal combination weights vary across volumes when fitmode is 'ts' and "
+            "combmode is 't2s', so they are not written out."
+        )
 
     # Write out BIDS-compatible description file
     derivative_metadata = {

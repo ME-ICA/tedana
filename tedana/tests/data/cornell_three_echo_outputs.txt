@@ -23,6 +23,7 @@ desc-adaptiveGoodSignal_mask.nii.gz
 desc-decay_metrics.json
 desc-denoised_bold.nii.gz
 desc-optcom_bold.nii.gz
+desc-optcomWeights_statmap.nii.gz
 desc-confounds_timeseries.tsv
 desc-rmse_statmap.nii.gz
 desc-PCA_stat-varexp_statmap.nii.gz

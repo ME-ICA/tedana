@@ -961,15 +961,17 @@ def tedana_workflow(
         )
 
     # optimally combine data (every volume; PAID weights from retained volumes only)
-    data_optcom = combine.make_optcom(
+    data_optcom, optcom_weights = combine.make_optcom(
         data_cat,
         tes,
         masksum_denoise,
         t2s=t2s_full,
         combmode=combmode,
         sample_mask=fit_sample_mask,
+        return_weights=True,
     )
-    del t2s_full
+    io_generator.save_file(optcom_weights, "combination weights img")
+    del t2s_full, optcom_weights
 
     if "gsr" in gscontrol:
         # regress out global signal
