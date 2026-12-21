@@ -718,14 +718,14 @@ wheels = [
 
 [[package]]
 name = "flake8-unused-arguments"
-version = "0.0.14"
+version = "0.0.15"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "flake8" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1b/6a/12e072814ac64c4ed18c039738d97e7326df1352f696f16872aa0cea482c/flake8_unused_arguments-0.0.14.tar.gz", hash = "sha256:5b6cac6ecb325c0d5460edc6c52e2861c146eca03ddedc36dcb32beafeacbbec", size = 5514, upload-time = "2025-10-27T22:22:55.946Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/21/b552555f50b1a8187bd0030e9a31924de4420a58c2c6ddb562f1d0ba7218/flake8_unused_arguments-0.0.15.tar.gz", hash = "sha256:869f09dee46f138922ef76ed4ea796bce0e0cd2769a9fc085ac38cb2805f79ef", size = 5735, upload-time = "2026-12-12T18:20:55.73Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b3/0b/1d658aca231a3e4b3c0b9e7fed71ced551cbfd955a41cfd32b221b396edc/flake8_unused_arguments-0.0.14-py3-none-any.whl", hash = "sha256:6c0b7ce7236a156f4bd90adec67ad0e5d0139efcd15c2a1fc0fb3a6ffd7e435e", size = 6190, upload-time = "2025-10-27T22:22:54.888Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/dc/4d35ca66cd03b0744285797ee69cf5241a324b56695d996c3bc46694a0b6/flake8_unused_arguments-0.0.15-py3-none-any.whl", hash = "sha256:1aef4d0e6de91b296d5ec55c6b3857ff290fff6daf175f9a623a7ce3d54cfd72", size = 6345, upload-time = "2026-12-12T18:20:55.037Z" },
 ]
 
 [[package]]
