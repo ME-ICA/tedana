@@ -3,6 +3,7 @@ desc-adaptiveGoodSignal_mask.nii.gz
 desc-decayFitFailures_mask.nii.gz
 desc-tedana_registry.json
 desc-optcom_bold.nii.gz
+desc-optcomWeights_statmap.nii.gz
 S0map.nii.gz
 T2starmap.nii.gz
 figures

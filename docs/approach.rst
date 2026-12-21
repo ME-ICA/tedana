@@ -203,7 +203,9 @@ between the distributions for other echoes.
 
 The time series for the optimally combined data also looks like a combination
 of the other echoes (which it is).
-This optimally combined data is written out as **desc-optcom_bold.nii.gz**
+This optimally combined data is written out as **desc-optcom_bold.nii.gz**,
+and the normalized weights are written out as **desc-optcomWeights_statmap.nii.gz**,
+with one volume per echo.
 
 .. image:: /_static/a10_optimal_combination_timeseries.png
 

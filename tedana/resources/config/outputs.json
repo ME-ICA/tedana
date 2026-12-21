@@ -31,6 +31,10 @@
         "orig": "ts_OC",
         "bidsv1.5.0": "desc-optcom_bold"
     },
+    "combination weights img": {
+        "orig": "optcom_weights",
+        "bidsv1.5.0": "desc-optcomWeights_statmap"
+    },
     "rmse img": {
         "orig": "rmse",
         "bidsv1.5.0": "desc-rmse_statmap"
