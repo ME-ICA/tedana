@@ -10,6 +10,44 @@ from scipy import stats
 LGR = logging.getLogger("GENERAL")
 
 
+def gap_fill(*, arr: np.ndarray, sample_mask: np.ndarray) -> np.ndarray:
+    """Fill censored volumes by linear interpolation in time, column by column.
+
+    Parameters
+    ----------
+    arr : (T x K) or (R x K) array_like
+        Time series, with either all T volumes or only the R retained ones.
+        With T rows, the censored rows are ignored and replaced.
+    sample_mask : (T,) array_like of bool
+        Volumes retained (True) or censored (False).
+
+    Returns
+    -------
+    filled : (T x K) numpy.ndarray
+        Time series on the full time grid.
+        Censored volumes are linearly interpolated between the nearest retained volumes,
+        and censored volumes before the first (or after the last) retained volume take that
+        volume's value.
+    """
+    arr = np.asarray(arr, dtype=float)
+    sample_mask = np.asarray(sample_mask, dtype=bool)
+    if arr.shape[0] == sample_mask.size:
+        arr = arr[sample_mask]
+
+    if arr.shape[0] != sample_mask.sum():
+        raise ValueError(
+            f"Array has {arr.shape[0]} rows, but the sample mask has {sample_mask.size} "
+            f"volumes, of which {sample_mask.sum()} are retained."
+        )
+
+    retained = np.flatnonzero(sample_mask)
+    grid = np.arange(sample_mask.size)
+    squeeze = arr.ndim == 1
+    arr = arr.reshape(arr.shape[0], -1)
+    filled = np.column_stack([np.interp(grid, retained, col) for col in arr.T])
+    return filled[:, 0] if squeeze else filled
+
+
 def dependency_resolver(
     dict_: Dict, requested_metrics: List[str], base_inputs: List[str]
 ) -> List[str]:
