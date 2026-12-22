@@ -11,6 +11,7 @@ import numpy as np
 from threadpoolctl import threadpool_limits
 
 from tedana import __version__, combine, decay, io, utils
+from tedana.profiling import get_profiler
 from tedana.utils import parse_volume_indices
 from tedana.workflows.parser_utils import is_valid_file
 
@@ -234,6 +235,14 @@ def _get_parser():
         default="cpu",
     )
     performance_args.add_argument(
+        "--profiling",
+        dest="profiling",
+        action="store_true",
+        help="Log memory, CPU, and (if available) GPU usage "
+        "periodically and at major workflow stages. Default is False.",
+        default=False,
+    )
+    performance_args.add_argument(
         "--debug",
         dest="debug",
         action="store_true",
@@ -284,6 +293,7 @@ def t2smap_workflow(
     overwrite=False,
     n_threads=1,
     backend="cpu",
+    profiling=False,
     t2smap_command=None,
 ):
     """
@@ -355,6 +365,9 @@ def t2smap_workflow(
     backend : {'cpu', 'cuda', 'auto'}, optional
         Compute backend. CUDA currently accelerates curve-fit T2*/S0 estimation
         only. Default is 'cpu'.
+    profiling : :obj:`bool`, optional
+        Log memory, CPU, and (if available) GPU usage
+        periodically and at major workflow stages. Default is False
     t2smap_command : :obj:`str`, optional
         The command used to run t2smap. Default is None.
 
@@ -416,6 +429,9 @@ def t2smap_workflow(
     start_time = datetime.datetime.now().strftime("%Y-%m-%dT%H%M%S")
     logname = op.join(out_dir, (basename + start_time + "." + extension))
     utils.setup_loggers(logname, repname=None, quiet=quiet, debug=debug)
+    if profiling:
+        profiler = get_profiler(profiling)
+        profiler.start()
 
     LGR.info(f"Using output directory: {out_dir}")
 
@@ -488,6 +504,8 @@ def t2smap_workflow(
 
     LGR.info(f"Loading input data: {[f for f in data]}")
     data_cat = io.load_data_nilearn(data, mask_img=mask_img, n_echos=n_echos)
+    if profiling:
+        profiler.mark("data loaded")
 
     if dummy_scans > 0:
         LGR.warning(f"Removing the first {dummy_scans} volumes as dummy scans.")
@@ -557,6 +575,8 @@ def t2smap_workflow(
         backend=backend,
         sample_mask=fit_sample_mask,
     )
+    if profiling:
+        profiler.mark("t2smap computed")
     if censoring:
         io_generator.add_df_to_file(
             utils.make_censoring_regressors(sample_mask),
